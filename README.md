@@ -94,14 +94,19 @@ The order for 2.0:
 
 1. `maven-release-parent` alone, without a train. Every other repository names the new version on
    `main` first, and its pull request needs that version on Maven Central to build.
-2. Train one: `spi-for-java`, `adapter-platform-integration`, `business-cockpit`. Then
-   `release-train.yaml`.
+2. Train one: `spi-for-java`, `adapter-platform-integration`, `business-cockpit-spi-for-java`,
+   `business-cockpit`. Then `release-train.yaml`.
 3. Train two, in this order: `camunda8-adapter` (one run releases all three lines),
    `camunda7-adapter`, `cibseven-adapter`, `operaton-adapter`,
    `hazelcast-shared-election-cache`, `gruelbox-phase-two-outbox`,
    `business-cockpit-camunda7-adapter`, `business-cockpit-camunda8-adapter` (one run releases all
    three lines), `business-cockpit-cibseven-adapter`, `business-cockpit-operaton-adapter`. Then
    `release-train.yaml`.
+
+`business-cockpit-spi-for-java` holds `io.vanillabp.businesscockpit:spi-for-java`, which lived in
+`business-cockpit` up to Business Cockpit 1.0. `business-cockpit` reads it, so it comes first. It
+reads nothing of the train but a release of `io.vanillabp:spi-for-java`, so it could also come at
+the very start.
 
 The Camunda 7 adapter publishes as `io.vanillabp` since version 2, so it rides in train two and
 comes first there. The migration tests of `cibseven-adapter` and `operaton-adapter` run it next to
