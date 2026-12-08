@@ -28,6 +28,7 @@ set -euo pipefail
 
 ORGANIZATION=vanillabp
 REPOSITORIES="maven-release-parent spi-for-java adapter-platform-integration
+  business-cockpit-spi-for-java
   camunda8-adapter camunda7-adapter
   cibseven-adapter operaton-adapter
   hazelcast-shared-election-cache gruelbox-phase-two-outbox
