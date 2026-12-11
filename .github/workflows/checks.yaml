@@ -22,6 +22,43 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # The other repositories use these files from main, so a defect in one of them breaks every
+  # build at once. README.md, section "Shared build files", lists them.
+  shared-build-files-verified:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The check scripts are sound shell scripts
+        run: shellcheck .github/scripts/check-*.sh .github/scripts/test-check-scripts.sh
+      - name: The check scripts find what they look for
+        run: bash .github/scripts/test-check-scripts.sh
+      # the actions as a job uses them. This repository has neither a Java source nor a
+      # DECISIONS.md, so the two checks have nothing to report.
+      - uses: ./.github/actions/check-orphaned-javadoc
+      - uses: ./.github/actions/check-decision-citations
+      - uses: ./.github/actions/use-maven
+      - name: Maven 3.9 is on the PATH
+        run: mvn --version | tee /dev/stderr | grep -q '^Apache Maven 3\.9\.'
+      - name: Put files into the local Maven repository
+        run: |
+          set -euo pipefail
+          repository="${HOME}/.m2/repository"
+          for file in io/vanillabp/demo/1.0.0-SNAPSHOT/old.jar com/phactum/demo/1.0.0-SNAPSHOT/old.jar \
+              io/vanillabp/demo/1.0.0/kept.jar org/example/demo/1.0.0-SNAPSHOT/kept.jar \
+              org/example/demo/1.0.0/failed.jar.lastUpdated; do
+            mkdir -p "$(dirname "${repository}/${file}")"
+            touch "${repository}/${file}"
+          done
+      - uses: ./.github/actions/forget-cached-snapshots
+      - name: Our snapshots and the marks of failed downloads are gone, the rest is kept
+        run: |
+          set -euo pipefail
+          repository="${HOME}/.m2/repository"
+          found=$(find "$repository" \( -name old.jar -o -name kept.jar -o -name '*.lastUpdated' \) | sort)
+          expected=$(printf '%s\n' "${repository}/io/vanillabp/demo/1.0.0/kept.jar" \
+            "${repository}/org/example/demo/1.0.0-SNAPSHOT/kept.jar")
+          diff <(echo "$expected") <(echo "$found")
+
   # The ruleset of main stores this name, so it stays as it is. After a rename every pull
   # request waits for a check which no longer reports.
   parent-pom-verified:

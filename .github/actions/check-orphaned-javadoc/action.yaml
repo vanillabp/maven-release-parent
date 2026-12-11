@@ -1,0 +1,11 @@
+name: Check for dropped javadoc
+description: >-
+  Fails when a javadoc block stands in front of another one, because javadoc drops the first one without a word.
+  Checks the working directory, so the job needs a checkout first.
+runs:
+  using: composite
+  steps:
+    # GitHub downloads the whole repository of an action, so the script lies next to it.
+    - name: No javadoc block stands in front of another one
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../scripts/check-orphaned-javadoc.sh"
