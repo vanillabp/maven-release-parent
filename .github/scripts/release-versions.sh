@@ -5,8 +5,9 @@
 # no tool of the release train alone: a single release uses it as well. See the README of
 # maven-release-parent.
 #
-# The release workflows of the other repositories download this file at a fixed commit of
-# maven-release-parent, so a later change here cannot break an older release branch.
+# The release workflows of the other repositories download this file from main, also those of
+# older branches. So what works today has to keep working: do not rename or remove a command,
+# and make a new argument optional. See the README, section "Versions in a release".
 #
 #   release-versions.sh commit-is-green [--without <workflow file>]... <workflow file>...
 #       In a release build, as the first step after the checkout. Stops unless the commit of

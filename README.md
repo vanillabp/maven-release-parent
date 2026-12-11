@@ -216,9 +216,11 @@ is not there, nobody can use the tag yet, so every release, with or without a tr
 existing tag of the same version, replaces the release branch and reuses its open pull request. A
 release which failed after it pushed its tag runs again with the same version.
 
-The workflows download the script at a fixed commit of this repository, not from `main`. A change
-of the script reaches a repository through a pull request which moves that commit, and an older
-release branch keeps the script it was made with.
+The workflows download the scripts in `.github/scripts` from `main` of this repository, so a fix
+reaches every repository at once. The release workflow of an older branch does that too, a hotfix
+branch for example. So a change must not break a workflow which was written before it: do not
+rename or remove a command, and make a new argument optional. A merge here takes effect in every
+release which starts after it.
 
 ## Noteworthy & Contributors
 
