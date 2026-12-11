@@ -5,9 +5,23 @@
 # no tool of the release train alone: a single release uses it as well. See the README of
 # maven-release-parent.
 #
-# The release workflows of the other repositories download this file at a fixed commit of
-# maven-release-parent, so a later change here cannot break an older release branch.
+# The release workflows of the other repositories download this file from main, also those of
+# older branches. So what works today has to keep working: do not rename or remove a command,
+# and make a new argument optional. See the README, section "Versions in a release".
 #
+#   release-versions.sh commit-is-green [--without <workflow file>]... <workflow file>...
+#       In a release build, as the first step after the checkout. Stops unless the commit of
+#       the release, GITHUB_SHA, has passed all tests. Each file named is a workflow which
+#       runs all tests of the repository, and a green run of one of them is enough. Name the
+#       one which a person can start without publishing anything first, because the message
+#       about a missing run tells to start that one. Runs of pull requests are no proof, for
+#       they tested the merge with another branch. Beyond that no workflow run, commit status
+#       or check of another app may be red or running on the commit. Runs of the release
+#       workflow itself do not count. A run started by a schedule or by hand does not count
+#       either when a later one of the same workflow has passed. Neither do the runs of a
+#       file behind --without, for example chain-check.yaml. The commit may be on any branch,
+#       so a hotfix is released the same way. When GitHub does not answer, the release stops
+#       as well. Needs GH_TOKEN with 'actions: read', 'checks: read' and 'statuses: read'.
 #   release-versions.sh raise [<train>]
 #       In a release build, after the own version is set and after
 #       'release-train.sh prepare', before the build. In every pom.xml of the repository, a
@@ -39,22 +53,27 @@
 #
 # Environment, for tests: CENTRAL_URL (default https://repo1.maven.org/maven2),
 # SNAPSHOTS_URL (default https://central.sonatype.com/repository/maven-snapshots),
-# RELEASE_TRAIN_WORK (default $RUNNER_TEMP/release-train-work).
+# RELEASE_TRAIN_WORK (default $RUNNER_TEMP/release-train-work), GITHUB_API_URL (default
+# https://api.github.com).
 set -euo pipefail
 
 command=${1:-}
 shift || true
 case "$command" in
+  commit-is-green) ;;
   raise) [ $# -le 1 ] || { echo "::error::usage: release-versions.sh raise [<train>]" >&2; exit 1; } ;;
   unpublished) [ $# -ge 1 ] || { echo "::error::usage: release-versions.sh unpublished <version>..." >&2; exit 1; } ;;
   no-snapshots) [ $# -le 1 ] || { echo "::error::usage: release-versions.sh no-snapshots [<directory>]" >&2; exit 1; } ;;
-  *) echo "::error::usage: release-versions.sh raise|unpublished|no-snapshots ..." >&2; exit 1 ;;
+  *) echo "::error::usage: release-versions.sh commit-is-green|raise|unpublished|no-snapshots ..." >&2; exit 1 ;;
 esac
 
 exec python3 -I - "$command" "$@" <<'PYTHON'
 import glob
+import http.client
+import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -447,7 +466,170 @@ def no_snapshots(directory):
     print(f"No SNAPSHOT is left in the {len(poms)} POMs of this release.")
 
 
-if sys.argv[1] == "raise":
+def github(path):
+    """One answer of the GitHub API for this repository. Without an answer the release stops."""
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+    url = f"{api}/repos/{environment('GITHUB_REPOSITORY')}/{path}"
+    question = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {environment('GH_TOKEN')}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28"})
+    for attempt in range(3):
+        if attempt:
+            time.sleep(2 ** attempt)
+        try:
+            with urllib.request.urlopen(question, timeout=30) as answer:
+                return json.load(answer)
+        except urllib.error.HTTPError as error:
+            problem = f"HTTP {error.code}"
+            if error.code in (401, 403, 404):
+                problem += ". The job needs the permissions 'actions: read', 'checks: read' and 'statuses: read'"
+                break
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            problem = str(error) or type(error).__name__
+    fail(f"Cannot read from GitHub whether this commit has passed its tests, so the release stops. {url}: {problem}. "
+         "Nothing was built, tagged or pushed.")
+
+
+def github_list(path, key):
+    """All entries of an answer which comes in pages."""
+    found = []
+    page = 1
+    while True:
+        separator = "&" if "?" in path else "?"
+        answer = github(f"{path}{separator}per_page=100&page={page}")
+        found += answer[key]
+        if len(found) >= answer["total_count"]:
+            return found
+        if not answer[key]:
+            fail(f"GitHub names {answer['total_count']} {key} for this commit and lists {len(found)} of them, "
+                 "so nobody knows whether they all passed. Start the release again.")
+        page += 1
+
+
+def environment(name):
+    value = os.environ.get(name, "")
+    if not value:
+        fail(f"commit-is-green needs the environment variable {name}")
+    return value
+
+
+PASSED = ("success", "skipped", "neutral")
+
+
+def state_of(run):
+    """A run which is not completed has an empty conclusion, so the status is read first."""
+    if run["status"] != "completed":
+        return "running"
+    return "green" if run["conclusion"] in PASSED else "red"
+
+
+# A run of a pull request is listed under its head commit, but it tested the merge with the base.
+TESTED_THE_COMMIT = ("push", "schedule", "workflow_dispatch")
+
+
+def commit_is_green(arguments):
+    usage = "usage: release-versions.sh commit-is-green [--without <workflow file>]... <workflow file>..."
+    all_tests, not_counted = [], []
+    rest = list(arguments)
+    while rest:
+        argument = rest.pop(0)
+        if argument == "--without" and rest:
+            not_counted.append(rest.pop(0))
+        elif argument.startswith("-"):
+            fail(usage)
+        else:
+            all_tests.append(argument)
+    if not all_tests:
+        fail(f"{usage}. Name at least one workflow which runs all tests.")
+    for workflow in all_tests + not_counted:
+        # a file which was renamed would not be found any more, and nobody would know why
+        if not os.path.isfile(os.path.join(".github/workflows", workflow)):
+            fail(f"commit-is-green is told to look at the workflow {workflow}, and .github/workflows has no such file. "
+                 "Correct the name in the release workflow. Nothing was built, tagged or pushed.")
+    commit = environment("GITHUB_SHA")
+    branch = environment("GITHUB_REF_NAME")
+    repository = environment("GITHUB_REPOSITORY")
+    if environment("GITHUB_REF_TYPE") != "branch":
+        fail(f"This release was started on the tag {branch}. A release ends with a pull request to the branch it "
+             "was started on, so start it on a branch. Nothing was built, tagged or pushed.")
+    # The checks below are those of GITHUB_SHA. They say nothing about another commit.
+    git = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], capture_output=True, text=True)
+    if git.stdout.strip() != commit:
+        fail(f"This release was started on commit {commit}, and the checkout is at "
+             f"{git.stdout.strip() or 'an unknown commit'}. The step has to come directly after the checkout. "
+             "Nothing was built, tagged or pushed.")
+
+    def workflow_of(run):
+        return os.path.basename(run["path"].split("@")[0])
+
+    this_release = github(f"actions/runs/{environment('GITHUB_RUN_ID')}")
+    # An earlier release of this commit which failed must not stop the next one.
+    all_runs = github_list(f"actions/runs?head_sha={commit}", "workflow_runs")
+    without = {workflow_of(this_release), *not_counted}
+    runs = [run for run in all_runs if workflow_of(run) not in without]
+
+    def started(run):
+        return run.get("run_started_at") or run["created_at"]
+
+    def superseded(run):
+        """A red nightly is mostly started a second time by hand, as a new run."""
+        again = ("schedule", "workflow_dispatch")
+        return state_of(run) == "red" and run["event"] in again and any(
+            later["event"] in again and workflow_of(later) == workflow_of(run)
+            and later["head_branch"] == run["head_branch"] and started(later) > started(run)
+            and later["status"] == "completed" and later["conclusion"] == "success"
+            for later in runs)
+
+    counted = [run for run in runs if not superseded(run)]
+    of_a_run = {run["check_suite_id"] for run in all_runs + [this_release]}
+    checks = github_list(f"commits/{commit}/check-runs?filter=latest", "check_runs")
+
+    def result_of(run):
+        return run["conclusion"] if run["status"] == "completed" else run["status"]
+
+    found = []  # (state, name, link)
+    for run in counted:
+        # The run decides, not its jobs: a job with continue-on-error may fail. The jobs only
+        # tell the reader where to look. A run which waits for its turn has none yet.
+        state = state_of(run)
+        jobs = [check for check in checks
+                if check["check_suite"]["id"] == run["check_suite_id"] and state_of(check) == state]
+        if state == "green" or not jobs:
+            found.append((state, f"{run['name']} ({result_of(run)})", run["html_url"]))
+        else:
+            found += [(state, f"{run['name']} / {job['name']} ({result_of(job)})", job["html_url"]) for job in jobs]
+    found += [(state_of(check), f"{check['name']} ({result_of(check)})", check["html_url"])
+              for check in checks if check["check_suite"]["id"] not in of_a_run]
+    for status in github_list(f"commits/{commit}/status", "statuses"):
+        state = {"success": "green", "pending": "running"}.get(status["state"], "red")
+        found.append((state, f"{status['context']} ({status['state']})", status.get("target_url") or "no link"))
+
+    red = [entry for entry in found if entry[0] == "red"]
+    running = [entry for entry in found if entry[0] == "running"]
+    for state, name, link in red + running:
+        print(f"::error::Not green on commit {commit}: {name}, {link}", file=sys.stderr)
+    if red:
+        fail("A build of this commit is red, so it is not released. Fix the red build first. If it failed "
+             "by accident, run it again. Start the release again when it is green. "
+             "Nothing was built, tagged or pushed.")
+    if running:
+        fail("A build of this commit is still running, so it is not released. Wait until it is green and "
+             "start the release again. Nothing was built, tagged or pushed.")
+    tested = [run for run in counted if workflow_of(run) in all_tests
+              and run["event"] in TESTED_THE_COMMIT and run["conclusion"] == "success"]
+    if not tested:
+        fail(f"Commit {commit} has not passed all tests, so it is not released: GitHub knows no green run of "
+             f"{' or '.join(all_tests)} on it. A release runs no tests itself. Start them with "
+             f"'gh workflow run {all_tests[0]} -R {repository} --ref {branch}', wait until they are green and start "
+             "the release again. Nothing was built, tagged or pushed.")
+    print(f"Commit {commit} has passed all tests: {tested[0]['html_url']}. "
+          f"Workflow runs, checks and statuses read: {len(found)}, all green.")
+
+
+if sys.argv[1] == "commit-is-green":
+    commit_is_green(sys.argv[2:])
+elif sys.argv[1] == "raise":
     raise_versions(sys.argv[2] if len(sys.argv) > 2 else "")
 elif sys.argv[1] == "no-snapshots":
     no_snapshots(sys.argv[2] if len(sys.argv) > 2 else None)

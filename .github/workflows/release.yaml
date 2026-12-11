@@ -57,9 +57,17 @@ jobs:
           gpg-passphrase-env-var: MAVEN_GPG_PASSPHRASE
           gpg-private-key: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
 
+      # The release builds the commit it was started on. That can be a hotfix branch, and the
+      # pull request of the last step goes back to it.
       - name: Create release branch
         run: |
-          git checkout -b release/${{ github.event.inputs.release_version }} origin/main
+          if [ "$GITHUB_REF_TYPE" != branch ]; then
+            echo "::error::This release was started on the tag $GITHUB_REF_NAME. Start it on a branch."
+            exit 1
+          fi
+          git checkout -b "release/$VERSION" "$GITHUB_SHA"
+        env:
+          VERSION: "${{ github.event.inputs.release_version }}"
 
       - name: Set Maven release version
         run: |
@@ -183,18 +191,18 @@ jobs:
           TRAIN: "${{ inputs.train }}"
           VERSION: "${{ github.event.inputs.release_version }}"
 
-      - name: Create PR to merge release branch into main
+      - name: Create PR to merge release branch
         run: |
-          gh auth login --with-token <<< "${{ secrets.GITHUB_TOKEN }}"
-          if [ -n "$TRAIN" ] && [ -n "$(gh pr list --head "release/$VERSION" --state open --json number --jq '.[].number')" ]; then
+          if [ -n "$TRAIN" ] && [ -n "$(gh pr list --head "release/$VERSION" --base "$GITHUB_REF_NAME" --state open --json number --jq '.[].number')" ]; then
             echo "::warning::The pull request of release/$VERSION is open already. The release train '$TRAIN' reuses it."
             exit 0
           fi
           gh pr create \
-            --title "Merge release/${{ github.event.inputs.release_version }} into main" \
+            --title "Merge release/$VERSION into $GITHUB_REF_NAME" \
             --body "Automated PR to merge release branch." \
-            --base main \
-            --head release/${{ github.event.inputs.release_version }}
+            --base "$GITHUB_REF_NAME" \
+            --head "release/$VERSION"
         env:
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
           TRAIN: "${{ inputs.train }}"
           VERSION: "${{ github.event.inputs.release_version }}"
