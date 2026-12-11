@@ -68,7 +68,7 @@ deployment.
 
 First run the release workflow of each repository with the input `train`, for example `2.0`.
 The build signs everything as usual but does not upload. It keeps its bundle as an Actions
-artifact. Tag, draft GitHub release and the pull request back into `main` come as usual. Before
+artifact. Tag, draft GitHub release and the pull request with the next snapshot come as usual. Before
 its build, a train release unpacks the bundles of the train which are already there into its
 local Maven repository. That is how it finds a version of another repository which is not on
 Maven Central yet, and it is why the releases of a train follow the order of the dependencies.
@@ -121,6 +121,64 @@ comes before `business-cockpit-camunda8-adapter`, which builds each of its lines
 the Camunda 8 adapter with the same name and reads it from the bundle of the same train.
 
 `process-engine-api-adapter` and `business-cockpit-process-engine-api-adapter` are not part of 2.0.
+
+## A release needs a tested commit
+
+Every release workflow is named `Release 🚀`. The rocket tells at a glance that it is the right
+workflow to start.
+
+A release runs no tests. Its commit must have passed all of them before. The commit can be on any
+branch, so a hotfix is released like `main`: start the release workflow on the hotfix branch. It
+builds the commit it was started on, and its pull request with the next snapshot goes back to that
+branch.
+
+A release workflow calls the command as the first step after the checkout, and names the workflows
+which run all tests of its repository:
+
+```yaml
+      - name: Refuse a commit which has not passed all tests
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/release-versions.sh" "$RELEASE_VERSIONS_SH"
+          bash "$RUNNER_TEMP/release-versions.sh" commit-is-green build.yaml publish-snapshots.yaml
+```
+
+It reads from GitHub what ran on the commit. If the workflow names `permissions`, the job needs
+`actions: read`, `checks: read` and `statuses: read` next to what it has.
+
+The release goes on when both of these are true:
+
+- One of the named workflows has passed on this commit. A push, a schedule or a person must have
+  started that run. The run of a pull request is no proof, because it tested the merge with another
+  branch.
+- Nothing else on the commit is red or still running: no other workflow run, no commit status and
+  no check of another app. A run decides as a whole, so a job with `continue-on-error` holds up
+  nothing.
+
+Name first the workflow which a person can start on any branch without publishing anything. When no
+named workflow has passed, the message tells how to start that one. On a hotfix branch this is the
+usual way, because only a push to `main` starts the builds by itself:
+
+```shell
+gh workflow run build.yaml -R vanillabp/<repository> --ref <hotfix branch>
+```
+
+Some runs do not count:
+
+- Those of the release workflow itself, so a release which failed can be started again.
+- A red run which a schedule or a person started, when a later run of the same workflow on the same
+  commit is green.
+- Those of a workflow file behind `--without`, as in `--without chain-check.yaml`. Use it only for a
+  workflow which says nothing about the commit itself.
+
+A release which is refused names the run and its link. If that run is still going, wait until it is
+green and start the release again. If it is red, fix the build first. A build which failed by
+accident, for example because Maven Central did not answer, can run again on the same commit. The
+release stops as well when GitHub does not answer.
+
+This repository does not call the command in its own release. It has no tests, so there is no run to
+ask for.
 
 ## Versions in a release
 

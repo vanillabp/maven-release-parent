@@ -107,3 +107,12 @@ jobs:
                 "where this POM is kept. " + "; ".join(wrong))
           sys.exit(1)
           PY
+
+  # The release workflows of the other repositories run these scripts. A defect in one of
+  # them would show up there, in the middle of a release.
+  scripts-verified:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: A release is refused unless its commit has passed all tests
+        run: python3 .github/scripts/test_commit_is_green.py
