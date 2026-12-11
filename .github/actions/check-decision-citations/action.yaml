@@ -1,0 +1,11 @@
+name: Check the citations of decisions
+description: >-
+  Fails when a citation of a decision points at nothing.
+  Checks the working directory, so the job needs a checkout first.
+runs:
+  using: composite
+  steps:
+    # GitHub downloads the whole repository of an action, so the script lies next to it.
+    - name: Every citation of a decision points at something which exists
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../scripts/check-decision-citations.sh"

@@ -59,6 +59,62 @@ change for that long loses its snapshot, and the next build which depends on it 
 None of the repositories publishes on a schedule today. That was decided on purpose: a push to
 `main` publishes again, and a missing snapshot shows up in the first build which needs it.
 
+## Shared build files
+
+Many VanillaBP repositories need the same build files. Each of these files exists once, here. The
+other repositories use it from `main` and hold no copy.
+
+|                     File                      |                                                       What it does                                                        |
+|-----------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
+| `.github/actions/use-maven`                   | Puts Maven 3.9 on the `PATH`, from the Actions cache or from Maven Central, and shows the errors of Maven on the run page |
+| `.github/actions/forget-cached-snapshots`     | Removes our own snapshots and the marks of failed downloads from the restored Maven cache                                 |
+| `.github/actions/check-orphaned-javadoc`      | Runs `check-orphaned-javadoc.sh` in a workflow                                                                            |
+| `.github/actions/check-decision-citations`    | Runs `check-decision-citations.sh` in a workflow                                                                          |
+| `.github/scripts/check-orphaned-javadoc.sh`   | Finds a javadoc block which javadoc drops, because a second one follows it                                                |
+| `.github/scripts/check-decision-citations.sh` | Finds a citation of a decision which points at nothing                                                                    |
+| `.github/scripts/check-decision-numbers.sh`   | Finds a decision number which `main` or an open pull request already uses                                                 |
+
+A workflow uses an action like this:
+
+```yaml
+- uses: vanillabp/maven-release-parent/.github/actions/use-maven@main
+```
+
+To run a check script on your machine, stand in the repository you want to check. This command
+fetches the script and runs it:
+
+```bash
+script=$(curl -fsSL https://raw.githubusercontent.com/vanillabp/maven-release-parent/main/.github/scripts/check-decision-numbers.sh) && bash -c "$script"
+```
+
+For another script, change the name at the end of the address. GitHub may serve the old text of a
+script for about five minutes after a merge.
+
+### Changing a shared file
+
+A change takes effect in every repository with the merge, without a pull request there. It also
+reaches older branches which use the file, release branches included. A mistake turns all builds
+red at once. So:
+
+- Keep the path and the name of a file, and the inputs of an action. Workflows on older branches
+  still use them. If you have to rename something, leave the old name in place next to the new one.
+- A new input needs a default which does what the action did before.
+- An action must work in the organizations `vanillabp` and `vanillabp-blueprints`, and in the pull
+  request of a fork. It cannot read a secret, and it must not need more than `contents: read`.
+- A check script runs in the repository it checks. It reads nothing from its own directory, and it
+  must also run as text (`bash -c "$script"`), because that is how people run it.
+- A check which becomes stricter can turn the pull requests of every repository red. Run it in all of
+  them first.
+- The time `use-maven` may take for a download has to fit into a job with a limit of 30 minutes.
+  The blueprints have such jobs.
+
+The job `shared-build-files-verified` in `checks.yaml` tests the scripts and runs each action once.
+To try a change in another repository before the merge, name your branch instead of `main` behind
+the `@` in a pull request there.
+
+The references say `@main` on purpose. Renovate leaves them alone, because our preset does not pin
+actions to a commit. Do not switch that on for this repository: a pinned reference is a copy again.
+
 ## Releasing several repositories as one deployment
 
 Sonatype limits what the `io.vanillabp` namespace may publish: 2500 files, 100 MB and 9
