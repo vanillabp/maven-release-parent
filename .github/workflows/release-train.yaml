@@ -29,17 +29,34 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
+env:
+  # The inputs reach the scripts below as environment variables only. GitHub puts an
+  # expression into a script before the shell reads it, so an input with shell syntax in it
+  # would run as code.
+  TRAIN: "${{ inputs.train }}"
+  MAX_FILES: "${{ inputs.max_files }}"
+  MAX_MB: "${{ inputs.max_mb }}"
 jobs:
   train:
     runs-on: ubuntu-latest
     steps:
+      # Before everything else, because the name of the train becomes the name of an artifact
+      # and of the deployment on Maven Central, and the two limits are compared as numbers.
+      - name: Check the inputs
+        run: |
+          if ! [[ "$TRAIN" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::The name of the release train may have letters, digits, dots, underscores and hyphens only, for example P2.0.1_BC1.0.0."
+            exit 1
+          fi
+          if ! [[ "$MAX_FILES" =~ ^[0-9]+$ ]] || ! [[ "$MAX_MB" =~ ^[0-9]+$ ]]; then
+            echo "::error::The files and the MB which Sonatype still allows have to be whole numbers, for example 2500 and 100."
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
 
       - name: Collect the bundles of the train
         env:
-          TRAIN: "${{ inputs.train }}"
-          MAX_FILES: "${{ inputs.max_files }}"
-          MAX_MB: "${{ inputs.max_mb }}"
           # reads the Actions artifacts of the other repositories, which GITHUB_TOKEN cannot
           GH_TOKEN: "${{ secrets.VANILLABP_USER_TOKEN }}"
         run: |
@@ -64,7 +81,6 @@ jobs:
         if: ${{ !inputs.dry_run }}
         timeout-minutes: 60
         env:
-          TRAIN: "${{ inputs.train }}"
           MAVEN_USERNAME: "${{ secrets.MAVEN_CENTRAL_PORTAL_TOKEN_USER }}"
           MAVEN_PASSWORD: "${{ secrets.MAVEN_CENTRAL_PORTAL_TOKEN_PW }}"
         run: |

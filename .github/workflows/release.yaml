@@ -11,11 +11,29 @@ on:
         required: false
         default: ""
 
+env:
+  # The inputs reach the scripts below as environment variables only. GitHub puts an
+  # expression into a script before the shell reads it, so an input with shell syntax in it
+  # would run as code.
+  VERSION: "${{ inputs.release_version }}"
+  TRAIN: "${{ inputs.train }}"
 jobs:
   release:
     runs-on: ubuntu-latest
 
     steps:
+      # Before everything else, because the inputs become the names of a branch, a tag and an
+      # artifact. The version has to be three numbers: the next snapshot is calculated from it.
+      - name: Check the inputs
+        run: |
+          if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::The version to release has to be three numbers with dots between them, for example 1.2.3."
+            exit 1
+          fi
+          if [ -n "$TRAIN" ] && ! [[ "$TRAIN" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::The name of the release train may have letters, digits, dots, underscores and hyphens only, for example P2.0.1_BC1.0.0."
+            exit 1
+          fi
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
@@ -42,7 +60,7 @@ jobs:
           CURRENT_VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
           SNAP_BASE=$(echo "$CURRENT_VERSION" | sed 's/-SNAPSHOT//')
           echo "Last released version: $SNAP_BASE"
-          echo "LAST_RELEASED_VERSION=$SNAP_BASE" >> $GITHUB_ENV
+          echo "LAST_RELEASED_VERSION=$SNAP_BASE" >> "$GITHUB_ENV"
 
       - name: Setup Java
         uses: actions/setup-java@v6
@@ -66,12 +84,10 @@ jobs:
             exit 1
           fi
           git checkout -b "release/$VERSION" "$GITHUB_SHA"
-        env:
-          VERSION: "${{ github.event.inputs.release_version }}"
 
       - name: Set Maven release version
         run: |
-          mvn --batch-mode versions:set -DnewVersion=${{ github.event.inputs.release_version }}
+          mvn --batch-mode versions:set -DnewVersion="$VERSION"
           find . -name pom.xml.versionsBackup -delete
 
       # a released pom which points at a snapshot cannot be resolved later, so the release
@@ -88,7 +104,6 @@ jobs:
       - name: Read the bundles of the release train
         if: inputs.train != ''
         env:
-          TRAIN: "${{ inputs.train }}"
           LINE: "main"
           # reads the Actions artifacts of the other repositories, which GITHUB_TOKEN cannot
           GH_TOKEN: "${{ secrets.VANILLABP_USER_TOKEN }}"
@@ -114,9 +129,7 @@ jobs:
       - name: Pack the bundle for the release train
         if: inputs.train != ''
         env:
-          TRAIN: "${{ inputs.train }}"
           LINE: "main"
-          VERSION: "${{ inputs.release_version }}"
         run: bash .github/scripts/release-train.sh pack "$TRAIN" "$LINE" "$VERSION"
 
       - name: Keep the bundle for the release train
@@ -136,7 +149,7 @@ jobs:
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
           git add -A
-          git commit -m "Prepare release v${{ github.event.inputs.release_version }}"
+          git commit -m "Prepare release v$VERSION"
 
       - name: Create Git tag
         run: |
@@ -147,15 +160,12 @@ jobs:
             git tag -f -a "$VERSION" -m "Release $VERSION"
             git push --force origin "refs/tags/$VERSION"
           else
-            git tag -a "${{ github.event.inputs.release_version }}" -m "Release ${{ github.event.inputs.release_version }}"
+            git tag -a "$VERSION" -m "Release $VERSION"
             git push origin --tags
           fi
-        env:
-          TRAIN: "${{ inputs.train }}"
-          VERSION: "${{ github.event.inputs.release_version }}"
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ github.event.inputs.release_version }}
           name: v${{ github.event.inputs.release_version }}
@@ -167,29 +177,25 @@ jobs:
 
       - name: Calculate next snapshot version
         run: |
-          RELEASE_VERSION=${{ github.event.inputs.release_version }}
-          IFS='.' read -r major minor patch <<< "$RELEASE_VERSION"
+          IFS='.' read -r major minor patch <<< "$VERSION"
           NEXT_PATCH=$((patch + 1))
-          echo "NEXT_SNAPSHOT=$major.$minor.${NEXT_PATCH}-SNAPSHOT" >> $GITHUB_ENV
+          echo "NEXT_SNAPSHOT=$major.$minor.${NEXT_PATCH}-SNAPSHOT" >> "$GITHUB_ENV"
 
       - name: Set next snapshot version
         run: |
-          mvn --batch-mode versions:set -DnewVersion=${{ env.NEXT_SNAPSHOT }}
+          mvn --batch-mode versions:set -DnewVersion="$NEXT_SNAPSHOT"
           find . -name pom.xml.versionsBackup -delete
 
       - name: Commit next snapshot version
         run: |
           git add -A
-          git commit -m "Set next version ${{ env.NEXT_SNAPSHOT }}"
+          git commit -m "Set next version $NEXT_SNAPSHOT"
           if [ -n "$TRAIN" ] && git ls-remote --exit-code --heads origin "release/$VERSION" > /dev/null; then
             echo "::warning::Branch release/$VERSION exists already. The release train '$TRAIN' replaces it with this build."
             git push --force origin "HEAD:release/$VERSION"
           else
-            git push origin HEAD:release/${{ github.event.inputs.release_version }}
+            git push origin "HEAD:release/$VERSION"
           fi
-        env:
-          TRAIN: "${{ inputs.train }}"
-          VERSION: "${{ github.event.inputs.release_version }}"
 
       - name: Create PR to merge release branch
         run: |
@@ -204,5 +210,3 @@ jobs:
             --head "release/$VERSION"
         env:
           GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
-          TRAIN: "${{ inputs.train }}"
-          VERSION: "${{ github.event.inputs.release_version }}"
