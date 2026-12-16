@@ -13,14 +13,23 @@ name: Checks
 # only manages its version and never runs it, so Maven has no reason to fetch it here.
 "on":
   pull_request:
+  # A release of this repository asks for a green run of this workflow on its own commit,
+  # and the run of a pull request tested the merge with the base, not that commit. A push to
+  # main gives every merge commit its own run, so a release needs no extra step.
+  push:
+    branches:
+      - main
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  # One run of the checks per branch, and the newest run wins. Nobody reads the answer of
-  # a commit which has been pushed over, and a check can run again any time.
-  group: checks-${{ github.ref }}
-  cancel-in-progress: true
+  # On a branch or a pull request: one run of the checks, and the newest run wins. Nobody
+  # reads the answer of a commit which has been pushed over, and a check can run again any
+  # time. On main every commit has a group of its own, so a later merge neither cancels a
+  # running check nor takes the place of a waiting one. Each merge commit can then be
+  # released.
+  group: "checks-${{ github.event_name == 'push' && github.sha || github.ref }}"
+  cancel-in-progress: "${{ github.event_name != 'push' }}"
 jobs:
   # The other repositories use these files from main, so a defect in one of them breaks every
   # build at once. README.md, section "Shared build files", lists them.

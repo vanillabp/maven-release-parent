@@ -233,8 +233,14 @@ green and start the release again. If it is red, fix the build first. A build wh
 accident, for example because Maven Central did not answer, can run again on the same commit. The
 release stops as well when GitHub does not answer.
 
-This repository does not call the command in its own release. It has no tests, so there is no run to
-ask for.
+The release of this repository calls the command as well, with the script of the commit it releases.
+Its tests are in `checks.yaml`, which runs for every push to `main`, so each merge commit has its
+green run without anybody asking for it. Only a commit without such a run, for example on a hotfix
+branch, is refused, and the message says how to start one:
+
+```shell
+gh workflow run checks.yaml -R vanillabp/maven-release-parent --ref <branch>
+```
 
 ## Versions in a release
 
