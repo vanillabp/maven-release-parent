@@ -45,6 +45,21 @@
 #       repository itself, like 'revision', is left out, because the build overrides it.
 #       With a directory it reads every *.pom below it instead, which is what
 #       release-train.yaml does with the merged bundle before the upload.
+#   release-versions.sh stale-releases [<train> [<repository>...]]
+#       In a release build, after 'raise'. Finds a released version 'x' of an artifact of a
+#       group 'io.vanillabp*' which this repository does not build, in a literal version or
+#       in a property, and asks the repository which builds it whether its default branch
+#       has commits after the tag 'x'. Such a reference is an error when that repository is
+#       part of the train and the train does not release 'x' itself: the train ships the
+#       newer version, and this repository would ship against the older one. Otherwise it is
+#       listed with the number of newer commits and passes. The comment
+#       '<!-- stale-release: accepted, <reason> -->' right before the property or the
+#       version, or behind it on the same line, accepts a reference: it is listed and never
+#       an error. SNAPSHOTs are left to 'raise' and 'no-snapshots'. The repositories of the
+#       train are the ones with a bundle in it, and the ones named after the train, which
+#       have none yet. release-train.yaml does the latter through 'release-train.sh
+#       stale-releases' before the releases are built. The repositories are read with git
+#       over https, which needs no token for a public repository and changes nothing.
 #
 # The bundles of a train are the ones 'release-train.sh prepare' downloaded to
 # $RUNNER_TEMP/release-train-work. They are read there and not in ~/.m2/repository, because
@@ -54,7 +69,8 @@
 # Environment, for tests: CENTRAL_URL (default https://repo1.maven.org/maven2),
 # SNAPSHOTS_URL (default https://central.sonatype.com/repository/maven-snapshots),
 # RELEASE_TRAIN_WORK (default $RUNNER_TEMP/release-train-work), GITHUB_API_URL (default
-# https://api.github.com).
+# https://api.github.com), GITHUB_SERVER_URL (default https://github.com), where the
+# repositories are cloned from.
 set -euo pipefail
 
 command=${1:-}
@@ -64,7 +80,8 @@ case "$command" in
   raise) [ $# -le 1 ] || { echo "::error::usage: release-versions.sh raise [<train>]" >&2; exit 1; } ;;
   unpublished) [ $# -ge 1 ] || { echo "::error::usage: release-versions.sh unpublished <version>..." >&2; exit 1; } ;;
   no-snapshots) [ $# -le 1 ] || { echo "::error::usage: release-versions.sh no-snapshots [<directory>]" >&2; exit 1; } ;;
-  *) echo "::error::usage: release-versions.sh commit-is-green|raise|unpublished|no-snapshots ..." >&2; exit 1 ;;
+  stale-releases) ;;
+  *) echo "::error::usage: release-versions.sh commit-is-green|raise|unpublished|no-snapshots|stale-releases ..." >&2; exit 1 ;;
 esac
 
 exec python3 -I - "$command" "$@" <<'PYTHON'
@@ -116,10 +133,11 @@ def pom_files():
 
 
 class Pom:
-    def __init__(self, path):
+    def __init__(self, path, comments=False):
         self.path = path
         try:
-            self.root = ET.parse(path).getroot()
+            parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)) if comments else None
+            self.root = ET.parse(path, parser).getroot()
         except ET.ParseError as error:
             fail(f"{path} is no valid XML: {error}")
         children = {local(c.tag): c for c in self.root}
@@ -154,9 +172,10 @@ class Pom:
                         yield local(child.tag), text(child)
 
 
-def analyse(poms):
+def analyse(poms, wanted=None):
     """What has to change: properties and literal versions which hold a SNAPSHOT of an
-    io.vanillabp* artifact this repository does not build."""
+    io.vanillabp* artifact this repository does not build. With another test for the
+    version it finds other versions the same way."""
     own = {(p.group, p.artifact) for p in poms}
     definitions = {}
     for pom in poms:
@@ -171,7 +190,7 @@ def analyse(poms):
             match = PROPERTY_ONLY.fullmatch(version)
             if match:
                 users.setdefault(match.group(1), set()).add((group, artifact))
-            elif version.endswith(SUFFIX):
+            elif wanted(version) if wanted else version.endswith(SUFFIX):
                 literals.append((pom, group, artifact, version))
     # a property may stand for another one, e.g. a line property of a Camunda 8 line
     changed = True
@@ -187,7 +206,7 @@ def analyse(poms):
     properties = []  # (pom, name, version, artifacts)
     for name, artifacts in sorted(users.items()):
         for pom, value in definitions.get(name, []):
-            if value.endswith(SUFFIX) and "${" not in value:
+            if wanted(value) if wanted else value.endswith(SUFFIX) and "${" not in value:
                 properties.append((pom, name, value, sorted(artifacts)))
     return properties, literals
 
@@ -627,12 +646,281 @@ def commit_is_green(arguments):
           f"Workflow runs, checks and statuses read: {len(found)}, all green.")
 
 
+# Repositories whose published POMs name no repository in <scm>: a flattened POM drops it, and
+# a POM whose parent is release-parent would inherit the one of maven-release-parent.
+# (groupId, artifactId or its beginning followed by '*', repository)
+BUILT_BY = (
+    ("io.vanillabp", "camunda8-adapter*", "vanillabp/camunda8-adapter"),
+    ("io.vanillabp", "vanillabp-bom", "vanillabp/adapter-platform-integration"),
+    ("io.vanillabp", "spring-boot-support", "vanillabp/spring-boot-support"),
+    ("io.vanillabp.businesscockpit", "businesscockpit-camunda8-adapter*", "vanillabp/business-cockpit-camunda8-adapter"),
+)
+RELEASED = re.compile(r"\d+(\.\d+)*([.-][0-9A-Za-z]+)*")
+ACCEPTED = re.compile(r"\s*stale-release:\s*accepted\b[\s,:]*(.*?)\s*", re.S)
+ORGANIZATION = "vanillabp"
+NEWEST = 5  # commits shown of a default branch which is ahead
+
+
+def is_released(version):
+    return bool(RELEASED.fullmatch(version)) and not version.endswith(SUFFIX)
+
+
+def train_repositories():
+    """Slot -> repository of every bundle of the train, as train.json of the slot says."""
+    found = {}
+    for description in sorted(glob.glob(os.path.join(WORK, "*", "train.json"))):
+        slot = os.path.basename(os.path.dirname(description))
+        try:
+            with open(description, encoding="utf-8") as f:
+                repository = json.load(f)["repository"]
+            # release-train.sh writes the name without the owner
+            found[slot] = repository if "/" in repository else f"{ORGANIZATION}/{repository}"
+        except (OSError, ValueError, KeyError) as error:
+            fail(f"Cannot read which repository the bundle {slot} of the train comes from: {description}: {error}")
+    return found
+
+
+def scm_repository(pom):
+    """owner/name of the GitHub repository in the <scm> block of a POM, or None."""
+    scm = re.search(rb"<scm>(.*?)</scm>", pom, re.S)
+    found = re.search(rb"github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/<\s]|$)", scm.group(1)) if scm else None
+    return found.group(1).decode() if found else None
+
+
+def released_repository_of(group, artifact, version):
+    """The GitHub repository which builds a released artifact: from the table above, else
+    from the <scm> of its POM on Maven Central or of the parents in the same repository."""
+    for known_group, pattern, repository in BUILT_BY:
+        if known_group == group and (artifact == pattern or pattern.endswith("*") and artifact.startswith(pattern[:-1])):
+            return repository
+    for _ in range(5):
+        pom = request(f"{CENTRAL}/{path_of(group, artifact, version)}", "GET", tolerant=True)
+        if pom is None:
+            return None
+        found = scm_repository(pom)
+        if found:
+            return found
+        parent = re.search(rb"<parent>(.*?)</parent>", pom, re.S)
+        if not parent:
+            return None
+        coordinates = {k.decode(): v.decode() for k, v in
+                       re.findall(rb"<(groupId|artifactId|version)>\s*([^<\s]+)\s*</", parent.group(1))}
+        if not coordinates.get("groupId", "").startswith(GROUP) or coordinates.get("artifactId") == "release-parent":
+            return None  # what the POM would inherit names another repository
+        group, artifact, version = coordinates["groupId"], coordinates["artifactId"], coordinates.get("version", "")
+    return None
+
+
+def tag_names(version):
+    """Tags a release of the version may have. A line of the Camunda 8 adapter is released as
+    2.0.1-8.8 under the tag 2.0.1."""
+    names = [version, f"v{version}"]
+    numbers = re.match(r"\d+\.\d+\.\d+", version)
+    if numbers and numbers.group(0) != version:
+        names += [numbers.group(0), f"v{numbers.group(0)}"]
+    return names
+
+
+class Clones:
+    """One clone per repository with the history of all branches and tags, without files:
+    enough to count the commits after a tag, and quick also for a large repository."""
+
+    def __init__(self):
+        self.base = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+        self.directory = os.path.join(TEMP, "stale-releases-clones")
+        self.problems = {}
+
+    def git(self, directory, *arguments):
+        return subprocess.run(["git", "-C", directory, *arguments], capture_output=True, text=True,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+    def clone(self, repository):
+        """The directory of the clone, or None; then self.problems says why."""
+        target = os.path.join(self.directory, repository.replace("/", "__") + ".git")
+        if os.path.isdir(target):
+            return target
+        if repository in self.problems:
+            return None
+        os.makedirs(self.directory, exist_ok=True)
+        done = self.git(self.directory, "clone", "--quiet", "--bare", "--filter=tree:0",
+                        f"{self.base}/{repository}", target)
+        if done.returncode != 0:
+            lines = done.stderr.strip().splitlines()
+            self.problems[repository] = [line for line in lines if line.startswith("fatal:")][:1] or lines[-1:] \
+                or ["git clone failed"]
+            return None
+        return target
+
+    def ahead(self, repository, version):
+        """(tag, number of commits of the default branch after it, first lines of the newest
+        of them), or (None, None, problem)."""
+        clone = self.clone(repository)
+        if clone is None:
+            return None, None, f"it cannot be read: {' '.join(self.problems[repository])}"
+        for tag in tag_names(version):
+            if self.git(clone, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}").returncode == 0:
+                break
+        else:
+            return None, None, f"it has no tag {version}"
+        count = self.git(clone, "rev-list", "--count", f"refs/tags/{tag}..HEAD")
+        log = self.git(clone, "log", f"--max-count={NEWEST}", "--format=%h %s", f"refs/tags/{tag}..HEAD")
+        if count.returncode != 0 or log.returncode != 0:
+            return None, None, f"git cannot compare its tag {tag} with its default branch: {(count.stderr or log.stderr).strip()}"
+        return tag, int(count.stdout.strip()), log.stdout.strip().splitlines()
+
+
+def acceptance(element, parent_of):
+    """The reason of a '<!-- stale-release: accepted, ... -->' right before the element or
+    behind it on the same line, or None."""
+    parent = parent_of.get(element)
+    if parent is None:
+        return None
+    siblings = list(parent)
+    at = siblings.index(element)
+    candidates = []
+    if at > 0:
+        candidates.append(siblings[at - 1])
+    if at + 1 < len(siblings) and "\n" not in (element.tail or ""):
+        candidates.append(siblings[at + 1])
+    for candidate in candidates:
+        if candidate.tag is ET.Comment:
+            match = ACCEPTED.fullmatch(candidate.text or "")
+            if match:
+                return match.group(1) or "no reason given"
+    return None
+
+
+def own_repository():
+    """owner/name of the repository which is checked, as the workflow or the git remote says."""
+    if os.environ.get("GITHUB_REPOSITORY"):
+        return os.environ["GITHUB_REPOSITORY"]
+    remote = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True)
+    found = re.search(r"[/:]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", remote.stdout.strip())
+    return found.group(1) if found else ""
+
+
+def name_of(repository):
+    return repository.rsplit("/", 1)[-1]
+
+
+def stale_releases(train, planned):
+    poms = [Pom(p, comments=True) for p in pom_files()]
+    properties, literals = analyse(poms, is_released)
+    own = own_repository()
+    slots = train_repositories() if train else {}
+    in_bundles = bundles() if train else {}
+    members = {name_of(r) for r in slots.values()} | {name_of(r) for r in planned}
+
+    # (pom, what, value, element, artifacts): what is 'property x' or 'version of g:a'
+    references = []
+    seen = set()
+    for pom, name, value, artifacts in properties:
+        parent_of = {child: parent for parent in pom.root.iter() for child in parent}
+        for element in pom.root.iter():
+            if local(element.tag) == "properties":
+                for child in element:
+                    if local(child.tag) == name and text(child) == value and (pom.path, name, value) not in seen:
+                        seen.add((pom.path, name, value))  # a property may be set in a profile again
+                        references.append((pom, f"property {name}", value, child, parent_of, artifacts))
+    for pom, group, artifact, value in literals:
+        if (pom.path, group, artifact, value) in seen:
+            continue
+        seen.add((pom.path, group, artifact, value))
+        parent_of = {child: parent for parent in pom.root.iter() for child in parent}
+        for element in pom.root.iter():
+            children = {local(c.tag): c for c in element if isinstance(c.tag, str)}
+            if text(children.get("artifactId")) == artifact and text(children.get("version")) == value \
+                    and pom.group_of(text(children.get("groupId"))) == group:
+                references.append((pom, f"version of {group}:{artifact}", value, children["version"],
+                                   parent_of, [(group, artifact)]))
+                break
+
+    clones = Clones()
+    errors, listed, unchecked = [], [], []
+    for pom, what, value, element, parent_of, artifacts in references:
+        reason = acceptance(element, parent_of)
+        if reason is None and local(element.tag) == "version":
+            reason = acceptance(parent_of.get(element), parent_of)  # before the dependency or parent
+        by_repository = {}
+        for group, artifact in artifacts:
+            slot = in_bundles.get(path_of(group, artifact, value))
+            repository = slots.get(slot) if slot else None
+            repository = repository or released_repository_of(group, artifact, value)
+            by_repository.setdefault(repository, []).append((group, artifact))
+        for repository, built in sorted(by_repository.items(), key=lambda entry: entry[0] or ""):
+            names = ", ".join(f"{g}:{a}" for g, a in built[:3]) + (f" and {len(built) - 3} more" if len(built) > 3 else "")
+            where = f"{pom.path}: {what} = {value} names {names}"
+            if repository is None:
+                unchecked.append(f"{where}, and nobody can tell which repository builds it")
+                continue
+            if own and name_of(repository) == name_of(own):
+                continue
+            in_train = name_of(repository) in members
+            tag, count, newest = clones.ahead(repository, value)
+            if tag is None:
+                unchecked.append(f"{where}, built by {repository}, but {newest}")
+                if in_train and reason is None:
+                    errors.append((f"{where}, built by {repository}, which is part of the train '{train}', "
+                                   f"and {newest}, so nobody can tell whether the train releases something newer", []))
+                continue
+            if count == 0:
+                continue
+            ahead = f"its default branch has {count} commit{'s' if count != 1 else ''} after the tag {tag}"
+            released_here = all(path_of(g, a, value) in in_bundles for g, a in built)
+            if reason is not None:
+                listed.append((f"{where}, built by {repository}: {ahead}. Accepted: {reason}", newest))
+            elif in_train and not released_here:
+                errors.append((f"{where}, built by {repository}, which is part of the train '{train}': {ahead}. "
+                               "The train releases a newer version, and this repository would ship against the "
+                               "older one", newest))
+            elif in_train:
+                listed.append((f"{where}, built by {repository}, released by the train '{train}': {ahead}, "
+                               "and no release of this train holds them", newest))
+            else:
+                outside = f"the train '{train}'" if train else "this release"
+                listed.append((f"{where}, built by {repository}, which is not part of {outside}: {ahead}. "
+                               "This release uses the version on Maven Central", newest))
+
+    report = []
+    for line, newest in errors:
+        print(f"::error::{line}:", file=sys.stderr)
+        for commit in newest:
+            print(f"    {commit}", file=sys.stderr)
+        report.append(("Error", line, newest))
+    for line, newest in listed:
+        print(f"{line}:")
+        for commit in newest:
+            print(f"    {commit}")
+        report.append(("Listed", line, newest))
+    for line in unchecked:
+        print(f"::warning::Not checked: {line}")
+        report.append(("Not checked", line, []))
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary and report:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(f"## Older releases named by {name_of(own) or 'this repository'}\n\n")
+            for kind, line, newest in report:
+                f.write(f"- **{kind}:** {line}\n")
+                for commit in newest:
+                    f.write(f"  - `{commit}`\n")
+            f.write("\n")
+    if errors:
+        fail(f"{len(errors)} reference{'s' if len(errors) != 1 else ''} name{'' if len(errors) != 1 else 's'} an older release of a repository which this train releases again. "
+             "Name the version of the train instead, its SNAPSHOT on main, so 'raise' takes the released one. "
+             "To keep the older version on purpose, put '<!-- stale-release: accepted, <reason> -->' right before "
+             "the property or the version. Nothing was changed, tagged or pushed.")
+    print(f"{len(references)} reference{'s' if len(references) != 1 else ''} to released {GROUP}* versions read, {len(listed)} listed, "
+          f"{len(unchecked)} not checked, none is an error.")
+
+
 if sys.argv[1] == "commit-is-green":
     commit_is_green(sys.argv[2:])
 elif sys.argv[1] == "raise":
     raise_versions(sys.argv[2] if len(sys.argv) > 2 else "")
 elif sys.argv[1] == "no-snapshots":
     no_snapshots(sys.argv[2] if len(sys.argv) > 2 else None)
+elif sys.argv[1] == "stale-releases":
+    stale_releases(sys.argv[2] if len(sys.argv) > 2 else "", sys.argv[3:])
 else:
     unpublished(sys.argv[2:])
 PYTHON

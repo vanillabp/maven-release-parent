@@ -162,3 +162,5 @@ jobs:
       - uses: actions/checkout@v7
       - name: A release is refused unless its commit has passed all tests
         run: python3 .github/scripts/test_commit_is_green.py
+      - name: An older release of a repository whose main has changed is reported
+        run: python3 .github/scripts/test_stale_releases.py
