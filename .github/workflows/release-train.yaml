@@ -17,6 +17,10 @@ name: Release train 🚂
         description: "Do everything except the upload to Maven Central"
         type: boolean
         default: true
+      repositories:
+        description: "Repositories which will be released in this train and have no bundle yet, separated by spaces (e.g. adapter-platform-integration camunda8-adapter). A dry run before the releases then checks them as well"
+        required: false
+        default: ""
       max_files:
         description: "Files Sonatype still allows this month"
         default: "2500"
@@ -36,6 +40,7 @@ env:
   TRAIN: "${{ inputs.train }}"
   MAX_FILES: "${{ inputs.max_files }}"
   MAX_MB: "${{ inputs.max_mb }}"
+  REPOSITORIES: "${{ inputs.repositories }}"
 jobs:
   train:
     runs-on: ubuntu-latest
@@ -52,10 +57,32 @@ jobs:
             echo "::error::The files and the MB which Sonatype still allows have to be whole numbers, for example 2500 and 100."
             exit 1
           fi
+          if ! [[ "$REPOSITORIES" =~ ^[A-Za-z0-9._\ -]*$ ]]; then
+            echo "::error::The repositories are names like camunda8-adapter, separated by spaces."
+            exit 1
+          fi
 
       - uses: actions/checkout@v7
 
+      # Before the bundles are merged, and in a dry run also before the releases are built:
+      # a repository which names an older release of another repository of the train would
+      # ship against it, while the train releases the newer version. The summary of the run
+      # lists every such reference of every repository, and the references this check only
+      # lists. It reads the repositories with git and changes nothing.
+      - name: Find references to older releases
+        id: stale
+        env:
+          # reads the Actions artifacts of the other repositories, which GITHUB_TOKEN cannot
+          GH_TOKEN: "${{ secrets.VANILLABP_USER_TOKEN }}"
+        run: |
+          # word splitting on purpose: one argument per repository
+          # shellcheck disable=SC2086
+          bash .github/scripts/release-train.sh stale-releases "$TRAIN" $REPOSITORIES
+
+      # A dry run before the releases of the train finds no bundle yet. It ends after the
+      # check above.
       - name: Collect the bundles of the train
+        if: ${{ steps.stale.outputs.bundles != '0' || !inputs.dry_run }}
         env:
           # reads the Actions artifacts of the other repositories, which GITHUB_TOKEN cannot
           GH_TOKEN: "${{ secrets.VANILLABP_USER_TOKEN }}"
@@ -70,6 +97,7 @@ jobs:
       # the merged bundle, so a dry run leaves something to look at. Its name does not
       # start with 'release-train-', so no train picks it up as the bundle of this repository
       - name: Keep the merged bundle
+        if: ${{ steps.stale.outputs.bundles != '0' || !inputs.dry_run }}
         uses: actions/upload-artifact@v7
         with:
           name: "merged-release-train-${{ inputs.train }}"

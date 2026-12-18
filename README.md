@@ -192,12 +192,12 @@ A release workflow calls the command as the first step after the checkout, and n
 which run all tests of its repository:
 
 ```yaml
-      - name: Refuse a commit which has not passed all tests
-        env:
-          GH_TOKEN: "${{ github.token }}"
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/release-versions.sh" "$RELEASE_VERSIONS_SH"
-          bash "$RUNNER_TEMP/release-versions.sh" commit-is-green build.yaml publish-snapshots.yaml
+- name: Refuse a commit which has not passed all tests
+  env:
+    GH_TOKEN: "${{ github.token }}"
+  run: |
+    curl -fsSL -o "$RUNNER_TEMP/release-versions.sh" "$RELEASE_VERSIONS_SH"
+    bash "$RUNNER_TEMP/release-versions.sh" commit-is-green build.yaml publish-snapshots.yaml
 ```
 
 It reads from GitHub what ran on the commit. If the workflow names `permissions`, the job needs
@@ -283,6 +283,69 @@ reaches every repository at once. The release workflow of an older branch does t
 branch for example. So a change must not break a workflow which was written before it: do not
 rename or remove a command, and make a new argument optional. A merge here takes effect in every
 release which starts after it.
+
+## Older releases of a repository whose main has changed
+
+`raise` and `no-snapshots` make sure that no SNAPSHOT is released. They do not see the opposite
+mistake: a repository names an older release of another VanillaBP repository, for example
+`adapter-platform.version` `2.0.0`, while `main` of the platform has changed since that release.
+Nothing fails then, and the release ships against the old version.
+
+`release-versions.sh stale-releases [<train> [<repository>...]]` finds that. It reads every
+`pom.xml` of the repository the way `raise` does, literal versions and properties. For each
+released version `x` of an `io.vanillabp*` artifact which the repository does not build, it finds
+the repository which builds it: from the bundle of the train, from a short table in the script, or
+from the `<scm>` block of the POM on Maven Central and its parents. It clones that repository
+without files and counts the commits of its default branch after the tag `x`. A line of the
+Camunda 8 adapter, for example `2.0.1-8.8`, is found under the tag `2.0.1`. The check reads public
+repositories with git over https, so it needs no token and changes nothing.
+
+What it reports depends on what is released together:
+
+- The referenced repository is part of the same train, and the train does not release `x` itself:
+  an **error**. The train releases a newer version, and this repository would ship against the older
+  one. The message names the property, the artifact, the repository and the number of newer
+  commits, and shows the first lines of the newest of them.
+- The referenced repository is not part of the release, a single release or a train without it:
+  the reference is **listed** with the number of newer commits, and the check passes. The release
+  uses what is on Maven Central, which is the normal case, and a forgotten change is still visible.
+- The default branch has no commit after the tag: nothing is said.
+- A version which cannot be checked, because no repository is known or the tag is missing, is a
+  warning. In a repository of the same train a missing tag is an error.
+
+SNAPSHOTs are left to `raise` and `no-snapshots`. Everything found goes into the summary of the
+run.
+
+To keep an older version on purpose, put a comment right before the property, or behind it on the
+same line:
+
+```xml
+<!-- stale-release: accepted, the fixes after 2.0.0 do not touch this adapter -->
+<adapter-platform.version>2.0.0</adapter-platform.version>
+```
+
+A literal version is accepted the same way, with the comment before its `<version>` or before
+the `<dependency>` which holds it. An accepted reference is listed with its reason and never an
+error.
+
+The repositories of a train are the ones with a bundle in it, read from the `train.json` of each
+bundle, and the ones named after the train. Each repository runs the check in its release
+workflow, after `raise`:
+
+```yaml
+- name: No older release of a repository whose main has changed
+  run: bash "$RUNNER_TEMP/release-versions.sh" stale-releases "$TRAIN"
+```
+
+The releases of a train follow the order of their dependencies, so a repository which this one
+reads has its bundle in the train already. Without a train the check only lists.
+
+`release-train.yaml` runs it for every repository of the train, on its default branch, before the
+bundles are merged, and stops before the upload if one of them has an error. It goes on after a
+repository with an error, so the summary of the run shows the whole picture at once. To see that
+picture before the releases of the train are built, start `release-train.yaml` with `dry_run` and
+name the repositories of the train in the input `repositories`. Without a bundle the dry run ends
+after the check.
 
 ## Noteworthy & Contributors
 

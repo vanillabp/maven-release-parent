@@ -16,6 +16,12 @@
 #   release-train.sh collect <train> <directory> <max files> <max MB>
 #       In release-train.yaml. Unpacks every bundle of the train into <directory>, stops on
 #       a file which two bundles both contain, prints a table and checks the limits.
+#   release-train.sh stale-releases <train> [<repository>...]
+#       In release-train.yaml, before the bundles are merged. Runs 'release-versions.sh
+#       stale-releases' on the default branch of every repository of the train: those with a
+#       bundle in it, and those named, which will be released in it and have no bundle yet.
+#       It goes on after a repository with an error, so the summary shows them all, and stops
+#       at the end. Prints 'bundles=<number>' to $GITHUB_OUTPUT.
 #
 # A slot is one release line of one repository. Its artifact is named
 # release-train-<train>-<repository>-<line>. The line is 'main', except in the Camunda 8
@@ -157,6 +163,43 @@ collect() {
   check_layout "$target"
 }
 
+stale_releases() {
+  local train=$1
+  shift
+  check_train_name "$train"
+  local scripts repo slot id created run dir failed="" count=0
+  scripts=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
+  declare -A members=()
+  # the bundles go where 'release-versions.sh' reads them, so it knows what the train releases
+  while IFS=$'\t' read -r repo slot id created run; do
+    download "$repo" "$slot" "$id" > /dev/null
+    members[$repo]=1
+    count=$((count + 1))
+  done < <(list_slots "$train")
+  for repo in "$@"; do
+    members[$repo]=1
+  done
+  [ "${#members[@]}" -gt 0 ] || fail "The train '$train' has no bundle yet, and no repository was named to check"
+  echo "Repositories of the train '$train': ${!members[*]}"
+  for repo in $(printf '%s\n' "${!members[@]}" | sort); do
+    dir="$WORK/checkouts/$repo"
+    rm -rf "$dir"
+    echo "::group::$repo"
+    if ! git clone --quiet --depth 1 "${GITHUB_SERVER_URL:-https://github.com}/$ORGANIZATION/$repo" "$dir"; then
+      echo "::error::Cannot clone $ORGANIZATION/$repo" >&2
+      failed+=" $repo"
+    elif ! (cd "$dir" && GITHUB_REPOSITORY="$ORGANIZATION/$repo" bash "$scripts/release-versions.sh" stale-releases "$train" "$@"); then
+      failed+=" $repo"
+    fi
+    echo "::endgroup::"
+  done
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    echo "bundles=$count" >> "$GITHUB_OUTPUT"
+  fi
+  [ -z "$failed" ] || fail "References to an older release of a repository of the train, see above:$failed"
+  echo "No repository of the train '$train' names an older release of another repository of the train."
+}
+
 # What Central checks as well, so a broken bundle stops here and not after the upload:
 # every directory with files has a POM, and every file has a signature and two checksums.
 check_layout() {
@@ -187,5 +230,6 @@ case "$command" in
   prepare) [ $# = 2 ] || fail "usage: release-train.sh prepare <train> <line>"; prepare "$@" ;;
   pack) [ $# = 3 ] || fail "usage: release-train.sh pack <train> <line> <version>"; pack "$@" ;;
   collect) [ $# = 4 ] || fail "usage: release-train.sh collect <train> <directory> <max files> <max MB>"; collect "$@" ;;
-  *) fail "usage: release-train.sh prepare|pack|collect ..." ;;
+  stale-releases) [ $# -ge 1 ] || fail "usage: release-train.sh stale-releases <train> [<repository>...]"; stale_releases "$@" ;;
+  *) fail "usage: release-train.sh prepare|pack|collect|stale-releases ..." ;;
 esac
