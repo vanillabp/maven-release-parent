@@ -62,6 +62,38 @@ expect 'an old copy of the script is not reported' 0 'Every citation' \
 printf "// see decision %s in the repository's DECISIONS.md\n" 9 > Bad.java
 expect 'a wrong citation is found when the script runs as text' 1 'Bad.java:1:' \
     as_text check-decision-citations.sh
+rm Bad.java
+
+# the names of types in a decision
+cat > DECISIONS.md <<'MARKDOWN'
+### 1. A decision
+
+Proof: `DemoProof`, `Duration` and DemoProof#holds.
+MARKDOWN
+printf 'class DemoProof {}\n' > DemoProof.java
+expect 'without a file of prefixes the types are not checked, and it says so' 0 \
+    'No prefix in .github/decision-type-prefixes' as_text check-decision-citations.sh
+mkdir .github && printf 'Demo\n' > .github/decision-type-prefixes
+expect 'a type of the repository which exists passes' 0 'Every citation' \
+    as_text check-decision-citations.sh
+expect 'a member after # is reported as not checked' 0 \
+    'DECISIONS.md:3: "DemoProof#holds" names holds after the type, and that is not checked' \
+    as_text check-decision-citations.sh
+cat >> DECISIONS.md <<'MARKDOWN'
+It once was {@code DemoGone}, and it uses `Duration`.
+MARKDOWN
+expect 'a type of the repository which is gone is found' 1 'DECISIONS.md:4: "DemoGone" names a type' \
+    as_text check-decision-citations.sh
+output=$(as_text check-decision-citations.sh 2>&1)
+if grep -q '"Duration" names a type' <<< "$output"; then
+    echo "FAILED: a library type is reported"
+    failures=$((failures + 1))
+else
+    echo "ok: a library type is left alone"
+fi
+printf 'camunda8\n' > .github/decision-type-prefixes
+expect 'a prefix which no type name can start with is found' 1 'no starts of the name' \
+    as_text check-decision-citations.sh
 
 # --- check-decision-numbers.sh, against an origin in a directory and without a pull request
 mkdir "$work/fake-gh" && printf '#!/bin/sh\nexit 0\n' > "$work/fake-gh/gh"

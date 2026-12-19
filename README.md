@@ -72,7 +72,7 @@ other repositories use it from `main` and hold no copy.
 | `.github/actions/check-orphaned-javadoc`      | Runs `check-orphaned-javadoc.sh` in a workflow                                                                            |
 | `.github/actions/check-decision-citations`    | Runs `check-decision-citations.sh` in a workflow                                                                          |
 | `.github/scripts/check-orphaned-javadoc.sh`   | Finds a javadoc block which javadoc drops, because a second one follows it                                                |
-| `.github/scripts/check-decision-citations.sh` | Finds a citation of a decision which points at nothing                                                                    |
+| `.github/scripts/check-decision-citations.sh` | Finds a citation of a decision which points at nothing, and a type of the repository a decision names which is gone       |
 | `.github/scripts/check-decision-numbers.sh`   | Finds a decision number which `main` or an open pull request already uses                                                 |
 
 A workflow uses an action like this:
@@ -90,6 +90,30 @@ script=$(curl -fsSL https://raw.githubusercontent.com/vanillabp/maven-release-pa
 
 For another script, change the name at the end of the address. GitHub may serve the old text of a
 script for about five minutes after a merge.
+
+### Types named in a decision
+
+`check-decision-citations.sh` also checks that a Java type which `DECISIONS.md` or a file in
+`DECISIONS.pending` names still exists in the repository. A type is named in a `{@code}` tag, in
+backticks, or with a member after a `#`. It is found when the repository holds a file `<type>.java`
+or a `.java` file which declares it. A member after the type is not checked, and the script prints a
+line for each one which says so.
+
+Only types which start with a prefix of the repository are checked, so `Duration` or `ActivatedJob`
+are left alone. A repository lists its prefixes in `.github/decision-type-prefixes`, one per line. A
+line which starts with `!` names a type which has one of the prefixes but lives in another
+repository:
+
+```text
+# the prefixes of the types of this repository
+Camunda8
+# of the Camunda 8 adapter, which the decisions of this extension name
+!Camunda8Scoping
+```
+
+Without that file the check of types is off. Switch it on with a pull request of the repository, so
+a stale name turns that pull request red and not its `main`. A decision which tells the history of a
+type which is gone on purpose writes its name as plain text, without backticks and without a `#`.
 
 ### Changing a shared file
 

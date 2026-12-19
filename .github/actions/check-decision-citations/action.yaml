@@ -2,6 +2,8 @@ name: Check the citations of decisions
 description: >-
   Fails when a citation of a decision points at nothing.
   Checks the working directory, so the job needs a checkout first.
+  The types a decision names are checked when the repository lists
+  its prefixes in .github/decision-type-prefixes.
 runs:
   using: composite
   steps:
