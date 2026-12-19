@@ -68,6 +68,7 @@ other repositories use it from `main` and hold no copy.
 |-----------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
 | `.github/actions/use-maven`                   | Puts Maven 3.9 on the `PATH`, from the Actions cache or from Maven Central, and shows the errors of Maven on the run page |
 | `.github/actions/forget-cached-snapshots`     | Removes our own snapshots and the marks of failed downloads from the restored Maven cache                                 |
+| `.github/actions/count-fetched-artifacts`     | Counts the released artifacts Maven fetched past the restored cache in a job (`step: mark`, then `step: report`)          |
 | `.github/actions/check-orphaned-javadoc`      | Runs `check-orphaned-javadoc.sh` in a workflow                                                                            |
 | `.github/actions/check-decision-citations`    | Runs `check-decision-citations.sh` in a workflow                                                                          |
 | `.github/scripts/check-orphaned-javadoc.sh`   | Finds a javadoc block which javadoc drops, because a second one follows it                                                |
