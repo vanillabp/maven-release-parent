@@ -1,0 +1,50 @@
+# Counts the released artifacts Maven fetched past the cache in one job, so a job which asked
+# Maven Central for hundreds of files can be told from one which read everything from the cache.
+# The builds run with '--no-transfer-progress', so their logs name no download. A 429 of Maven
+# Central counts the requests of the runner's address, and these numbers show which jobs send
+# them.
+#
+# Used twice in a job:
+#
+#   - uses: actions/cache/restore@v6          # or actions/cache
+#     ...
+#   - uses: vanillabp/maven-release-parent/.github/actions/count-fetched-artifacts@main
+#     with:
+#       step: mark                            # right after the cache was restored
+#   ...                                       # the Maven build
+#   - if: always()                            # also after a failed build: a 429 is the case to measure
+#     uses: vanillabp/maven-release-parent/.github/actions/count-fetched-artifacts@main
+#     with:
+#       step: report
+#
+# The count goes into the summary of the job, and into a notice on the run page when it is not
+# zero. A notice can be read through the API, so the numbers of many runs can be compared.
+name: Count the artifacts fetched past the Maven cache
+description: >-
+  'mark' right after the Maven cache was restored, 'report' at the end of the job: says how
+  many released POMs and JARs Maven fetched from remote repositories in between.
+inputs:
+  step:
+    description: "'mark' after the cache was restored, 'report' at the end of the job"
+    required: true
+runs:
+  using: composite
+  steps:
+    # The cache brings files with the times they had when the cache was written. So every file
+    # of the local repository which is newer than this mark was fetched by this job.
+    - name: Mark the moment the cache was restored
+      if: inputs.step == 'mark'
+      shell: bash
+      run: touch "$RUNNER_TEMP/maven-cache-restored"
+    - name: Count what Maven fetched past the cache
+      if: inputs.step == 'report'
+      shell: bash
+      run: '"${{ github.action_path }}/report-fetched-artifacts.sh" "$RUNNER_TEMP/maven-cache-restored"'
+    - name: Refuse an unknown step
+      if: inputs.step != 'mark' && inputs.step != 'report'
+      shell: bash
+      env:
+        STEP: ${{ inputs.step }}
+      run: |
+        echo "::error title=count-fetched-artifacts::step must be 'mark' or 'report', not '$STEP'"
+        exit 1
