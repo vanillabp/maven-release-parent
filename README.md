@@ -71,8 +71,10 @@ other repositories use it from `main` and hold no copy.
 | `.github/actions/count-fetched-artifacts`     | Counts the released artifacts Maven fetched past the restored cache in a job (`step: mark`, then `step: report`)          |
 | `.github/actions/check-orphaned-javadoc`      | Runs `check-orphaned-javadoc.sh` in a workflow                                                                            |
 | `.github/actions/check-decision-citations`    | Runs `check-decision-citations.sh` in a workflow                                                                          |
+| `.github/actions/check-readme-toc`            | Runs `check-readme-toc.sh` in a workflow                                                                                  |
 | `.github/scripts/check-orphaned-javadoc.sh`   | Finds a javadoc block which javadoc drops, because a second one follows it                                                |
 | `.github/scripts/check-decision-citations.sh` | Finds a citation of a decision which points at nothing, and a type of the repository a decision names which is gone       |
+| `.github/scripts/check-readme-toc.sh`         | Finds a `README.md` with four or more `##` sections and no table of contents                                              |
 | `.github/scripts/check-decision-numbers.sh`   | Finds a decision number which `main` or an open pull request already uses                                                 |
 
 A workflow uses an action like this:
@@ -114,6 +116,21 @@ Camunda8
 Without that file the check of types is off. Switch it on with a pull request of the repository, so
 a stale name turns that pull request red and not its `main`. A decision which tells the history of a
 type which is gone on purpose writes its name as plain text, without backticks and without a `#`.
+
+### Tables of contents in READMEs
+
+`check-readme-toc.sh` reads every `README.md` of the repository, module READMEs included, and
+skips `node_modules`, `target` and `.git`. A README with four or more `##` sections needs a table of
+contents before its first `##` heading: a numbered list of links to its sections, each with one
+short sentence. A heading inside a fenced code block does not count. How such a list looks is in
+the section
+[How a wiki page is built](https://github.com/vanillabp/development-workspace/blob/main/.claude/skills/vanillabp-docs-and-wikis/SKILL.md#1-how-a-wiki-page-is-built)
+of the docs skill. A workflow runs it after the checkout:
+
+```yaml
+- uses: actions/checkout@v7
+- uses: vanillabp/maven-release-parent/.github/actions/check-readme-toc@main
+```
 
 ### Changing a shared file
 

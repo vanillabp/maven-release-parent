@@ -95,6 +95,61 @@ printf 'camunda8\n' > .github/decision-type-prefixes
 expect 'a prefix which no type name can start with is found' 1 'no starts of the name' \
     as_text check-decision-citations.sh
 
+# --- check-readme-toc.sh
+mkdir "$work/toc" && cd "$work/toc" && git init --quiet . || exit 1
+printf 'Intro.\n\n## One\n\n## Two\n\n## Three\n' > README.md
+expect 'a README with three sections passes' 0 'has a table of contents (1 read)' \
+    as_text check-readme-toc.sh
+mkdir module && printf 'Intro.\n\n## One\n\n## Two\n\n## Three\n\n## Four\n' > module/README.md
+expect 'a README with four sections and no table of contents is found' 1 \
+    'module/README.md: 4 sections' as_text check-readme-toc.sh
+cat > module/README.md <<'MARKDOWN'
+Intro.
+
+1. [One](#one)<br>
+   The first.
+2. [Two](#two)<br>
+   The second.
+
+## One
+
+## Two
+
+## Three
+
+## Four
+MARKDOWN
+expect 'a README with four sections and a table of contents passes' 0 'has a table of contents (2 read)' \
+    bash "$scripts/check-readme-toc.sh"
+cat > module/README.md <<'MARKDOWN'
+Intro.
+
+## One
+
+```markdown
+## Not a section
+```
+
+~~~text
+```
+## Not a section either
+~~~
+
+## Two
+
+## Three
+MARKDOWN
+expect 'headings in fenced code blocks do not count' 0 'has a table of contents' \
+    as_text check-readme-toc.sh
+mkdir -p node_modules/lib target
+printf '## One\n\n## Two\n\n## Three\n\n## Four\n' > node_modules/lib/README.md
+cp node_modules/lib/README.md target/README.md
+expect 'node_modules and target are skipped' 0 'has a table of contents (2 read)' \
+    as_text check-readme-toc.sh
+printf '## One\n\n## Two\n\n## Three\n\n## Four\n\n1. [One](#one)\n' > module/README.md
+expect 'a list after the first section is no table of contents' 1 'module/README.md: 4 sections' \
+    as_text check-readme-toc.sh
+
 # --- check-decision-numbers.sh, against an origin in a directory and without a pull request
 mkdir "$work/fake-gh" && printf '#!/bin/sh\nexit 0\n' > "$work/fake-gh/gh"
 chmod +x "$work/fake-gh/gh"
