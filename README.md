@@ -2,7 +2,8 @@
 
 This repository holds the parent POM of the VanillaBP repositories, the build files they share and
 the tools for their releases. If you only want to use a shared check in another repository, read
-[Shared build files](#shared-build-files).
+[Shared build files](#shared-build-files). If you want to release, start with
+[How to release](#how-to-release).
 
 1. [What a build produces](#what-a-build-produces)<br>
    Which jars a build and a release make, and why a snapshot has no javadoc jar.
@@ -10,18 +11,20 @@ the tools for their releases. If you only want to use a shared check in another 
    The snapshot repository on Maven Central, which needs no login to read.
 3. [Shared build files](#shared-build-files)<br>
    The actions and check scripts the other repositories use from `main`.
-4. [Releasing several repositories as one deployment](#releasing-several-repositories-as-one-deployment)<br>
+4. [How to release](#how-to-release)<br>
+   All steps of a release in their order, and which of them `vanillabp-ops` does.
+5. [Releasing several repositories as one deployment](#releasing-several-repositories-as-one-deployment)<br>
    How a release train stays within the limits of Maven Central.
-5. [A release needs a tested commit](#a-release-needs-a-tested-commit)<br>
+6. [A release needs a tested commit](#a-release-needs-a-tested-commit)<br>
    Why a release runs no tests and which checks its commit must have passed.
-6. [Versions in a release](#versions-in-a-release)<br>
+7. [Versions in a release](#versions-in-a-release)<br>
    How the snapshot versions on `main` become release versions.
-7. [Older releases of a repository whose main has changed](#older-releases-of-a-repository-whose-main-has-changed)<br>
+8. [Older releases of a repository whose main has changed](#older-releases-of-a-repository-whose-main-has-changed)<br>
    The check which finds a release that names an outdated release of another repository.
-8. [Noteworthy & Contributors](#noteworthy--contributors)<br>
+9. [Noteworthy & Contributors](#noteworthy--contributors)<br>
    Who develops VanillaBP.
-9. [License](#license)<br>
-   The license of this repository.
+10. [License](#license)<br>
+    The license of this repository.
 
 ## What a build produces
 
@@ -179,6 +182,43 @@ the `@` in a pull request there.
 
 The references say `@main` on purpose. Renovate leaves them alone, because our preset does not pin
 actions to a commit. Do not switch that on for this repository: a pinned reference is a copy again.
+
+## How to release
+
+A release of VanillaBP has the steps below, in this order. The column "Who" names who does a step.
+A maintainer is a person with write access to the repositories. `vanillabp-ops` is the GitHub App
+of [vanillabp/ops](https://github.com/vanillabp/ops). It prepares and follows up, but it never
+releases, tags or uploads anything. What it does in each step is described in its
+[playbook](https://github.com/vanillabp/ops/blob/main/OPERATIONS.md#p-release-preparation-claude-human),
+task P.
+
+| Step | What happens                                                                                                                                                                                                                                                                                                | Who                                    |
+|------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------|
+| 1    | Open an issue in `vanillabp/ops` with the title `Release <train>`, for example `Release 2.0.2`. Name the train and the versions you plan, and the repositories if not all of them. Then start the worker for it (see below).                                                                                | Maintainer                             |
+| 2    | The worker answers on the issue with a release plan: which repositories changed since their last release, the version and the train slot of each, the order, the deployments left this month on Maven Central, a draft of the release notes per repository, and which builds are not green yet.          | `vanillabp-ops`                        |
+| 3    | The worker opens pull requests for the pages which name versions: the READMEs, the compatibility line of the skills and the blueprint index. A GitHub App cannot push to a wiki, so it lists the wiki pages which have to follow.                                                                          | `vanillabp-ops`                        |
+| 4    | Check that the nightly builds are green and that the blueprints and `showcase-vuejs` build green against the snapshots. Test `showcase-vuejs` by hand. Merge the pull requests of step 3 and change the listed wiki pages.                                                                                 | Maintainer                             |
+| 5    | Release `maven-release-parent` alone, without a train, if it changed. Start its workflow `Release 🚀` with the version.                                                                                                                                                                                     | Maintainer                             |
+| 6    | Run `Release 🚀` in each repository of train one, in the order of the plan, each with the input `train`. Then run `Release train 🚂` in this repository with the same `train`, first with `dry_run`. See [Releasing several repositories as one deployment](#releasing-several-repositories-as-one-deployment). | Maintainer                             |
+| 7    | The same for train two.                                                                                                                                                                                                                                                                                     | Maintainer                             |
+| 8    | Each release opened a pull request `Merge release/<version> into main`, with the next snapshot. Merge them.                                                                                                                                                                                                | Maintainer                             |
+| 9    | Each release drafted a GitHub release with generated notes. Put the notes of the plan on top and publish it, once Maven Central shows the version.                                                                                                                                                         | Maintainer                             |
+| 10   | Comment on the release issue that the trains are on Maven Central. The worker then opens the pull requests which move the blueprints and `showcase-vuejs` from the snapshots to the released versions.                                                                                                     | Maintainer, then `vanillabp-ops`       |
+| 11   | Merge those pull requests and close the release issue.                                                                                                                                                                                                                                                      | Maintainer                             |
+
+Start the worker of step 1 like this, with the number and the link of the issue:
+
+```shell
+gh workflow run worker.yaml -R vanillabp/ops -f kind=release-preparation \
+  -f repository=vanillabp/ops -f target=<issue number> -f url=<issue link>
+```
+
+The worker takes the issue as the plan of a maintainer only if its author has write access. It
+asks on the issue when something is unclear, and an answer there continues it, as with every
+worker of `vanillabp/ops`.
+
+A hotfix of one repository needs no plan. Start `Release 🚀` on the hotfix branch without a train,
+see [A release needs a tested commit](#a-release-needs-a-tested-commit).
 
 ## Releasing several repositories as one deployment
 
