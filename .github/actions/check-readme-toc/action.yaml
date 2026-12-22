@@ -1,0 +1,11 @@
+name: Check that long READMEs have a table of contents
+description: >-
+  Fails when a README.md with four or more "##" sections has no table of contents.
+  Checks the working directory, so the job needs a checkout first.
+runs:
+  using: composite
+  steps:
+    # GitHub downloads the whole repository of an action, so the script lies next to it.
+    - name: Every long README.md starts with a table of contents
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../scripts/check-readme-toc.sh"

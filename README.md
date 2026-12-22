@@ -1,5 +1,28 @@
 ![](./readme/vanillabp-headline.png)
 
+This repository holds the parent POM of the VanillaBP repositories, the build files they share and
+the tools for their releases. If you only want to use a shared check in another repository, read
+[Shared build files](#shared-build-files).
+
+1. [What a build produces](#what-a-build-produces)<br>
+   Which jars a build and a release make, and why a snapshot has no javadoc jar.
+2. [Where snapshots are published and read](#where-snapshots-are-published-and-read)<br>
+   The snapshot repository on Maven Central, which needs no login to read.
+3. [Shared build files](#shared-build-files)<br>
+   The actions and check scripts the other repositories use from `main`.
+4. [Releasing several repositories as one deployment](#releasing-several-repositories-as-one-deployment)<br>
+   How a release train stays within the limits of Maven Central.
+5. [A release needs a tested commit](#a-release-needs-a-tested-commit)<br>
+   Why a release runs no tests and which checks its commit must have passed.
+6. [Versions in a release](#versions-in-a-release)<br>
+   How the snapshot versions on `main` become release versions.
+7. [Older releases of a repository whose main has changed](#older-releases-of-a-repository-whose-main-has-changed)<br>
+   The check which finds a release that names an outdated release of another repository.
+8. [Noteworthy & Contributors](#noteworthy--contributors)<br>
+   Who develops VanillaBP.
+9. [License](#license)<br>
+   The license of this repository.
+
 ## What a build produces
 
 Every build runs the javadoc check in the `package` phase. It breaks on an error, which is a
@@ -71,8 +94,10 @@ other repositories use it from `main` and hold no copy.
 | `.github/actions/count-fetched-artifacts`     | Counts the released artifacts Maven fetched past the restored cache in a job (`step: mark`, then `step: report`)          |
 | `.github/actions/check-orphaned-javadoc`      | Runs `check-orphaned-javadoc.sh` in a workflow                                                                            |
 | `.github/actions/check-decision-citations`    | Runs `check-decision-citations.sh` in a workflow                                                                          |
+| `.github/actions/check-readme-toc`            | Runs `check-readme-toc.sh` in a workflow                                                                                  |
 | `.github/scripts/check-orphaned-javadoc.sh`   | Finds a javadoc block which javadoc drops, because a second one follows it                                                |
 | `.github/scripts/check-decision-citations.sh` | Finds a citation of a decision which points at nothing, and a type of the repository a decision names which is gone       |
+| `.github/scripts/check-readme-toc.sh`         | Finds a `README.md` with four or more `##` sections and no table of contents                                              |
 | `.github/scripts/check-decision-numbers.sh`   | Finds a decision number which `main` or an open pull request already uses                                                 |
 
 A workflow uses an action like this:
@@ -114,6 +139,21 @@ Camunda8
 Without that file the check of types is off. Switch it on with a pull request of the repository, so
 a stale name turns that pull request red and not its `main`. A decision which tells the history of a
 type which is gone on purpose writes its name as plain text, without backticks and without a `#`.
+
+### Tables of contents in READMEs
+
+`check-readme-toc.sh` reads every `README.md` of the repository, module READMEs included, and
+skips `node_modules`, `target` and `.git`. A README with four or more `##` sections needs a table of
+contents before its first `##` heading: a numbered list of links to its sections, each with one
+short sentence. A heading inside a fenced code block does not count. How such a list looks is in
+the section
+[How a wiki page is built](https://github.com/vanillabp/development-workspace/blob/main/.claude/skills/vanillabp-docs-and-wikis/SKILL.md#1-how-a-wiki-page-is-built)
+of the docs skill. A workflow runs it after the checkout:
+
+```yaml
+- uses: actions/checkout@v7
+- uses: vanillabp/maven-release-parent/.github/actions/check-readme-toc@main
+```
 
 ### Changing a shared file
 

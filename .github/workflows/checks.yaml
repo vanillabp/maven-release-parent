@@ -42,9 +42,11 @@ jobs:
       - name: The check scripts find what they look for
         run: bash .github/scripts/test-check-scripts.sh
       # the actions as a job uses them. This repository has neither a Java source nor a
-      # DECISIONS.md, so the two checks have nothing to report.
+      # DECISIONS.md, so the first two checks have nothing to report. Its README.md is long,
+      # so the third one reads a real table of contents.
       - uses: ./.github/actions/check-orphaned-javadoc
       - uses: ./.github/actions/check-decision-citations
+      - uses: ./.github/actions/check-readme-toc
       - uses: ./.github/actions/use-maven
       - name: Maven 3.9 is on the PATH
         run: mvn --version | tee /dev/stderr | grep -q '^Apache Maven 3\.9\.'
