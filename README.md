@@ -98,6 +98,7 @@ other repositories use it from `main` and hold no copy.
 | `.github/actions/check-orphaned-javadoc`      | Runs `check-orphaned-javadoc.sh` in a workflow                                                                            |
 | `.github/actions/check-decision-citations`    | Runs `check-decision-citations.sh` in a workflow                                                                          |
 | `.github/actions/check-readme-toc`            | Runs `check-readme-toc.sh` in a workflow                                                                                  |
+| `.github/workflows/main-build-issue.yaml`     | Gives a red build of `main` a GitHub issue, see [below](#an-issue-for-a-red-build-of-main)                                |
 | `.github/scripts/check-orphaned-javadoc.sh`   | Finds a javadoc block which javadoc drops, because a second one follows it                                                |
 | `.github/scripts/check-decision-citations.sh` | Finds a citation of a decision which points at nothing, and a type of the repository a decision names which is gone       |
 | `.github/scripts/check-readme-toc.sh`         | Finds a `README.md` with four or more `##` sections and no table of contents                                              |
@@ -158,6 +159,34 @@ of the docs skill. A workflow runs it after the checkout:
 - uses: vanillabp/maven-release-parent/.github/actions/check-readme-toc@main
 ```
 
+### An issue for a red build of main
+
+Nobody looks at the build which a merge starts. `main-build-issue.yaml` gives a red one a GitHub
+issue, comments on it at the next red one, and says when `main` is green again. The rules stand at
+the top of that file. It needs a caller in each repository, because GitHub starts it at the end of
+a workflow of that repository:
+
+```yaml
+name: Main build issue
+"on":
+  workflow_run:
+    # the workflows which build main on a push, by name
+    workflows: ["Build and publish snapshots"]
+    types: [completed]
+permissions:
+  contents: read
+jobs:
+  issue:
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    uses: vanillabp/maven-release-parent/.github/workflows/main-build-issue.yaml@main
+    with:
+      # the label of the issues of a red night, so that a push does not open a second one
+      night-label: nightly-platform-snapshot
+```
+
 ### Changing a shared file
 
 A change takes effect in every repository with the merge, without a pull request there. It also
@@ -169,6 +198,7 @@ red at once. So:
 - A new input needs a default which does what the action did before.
 - An action must work in the organizations `vanillabp` and `vanillabp-blueprints`, and in the pull
   request of a fork. It cannot read a secret, and it must not need more than `contents: read`.
+  `main-build-issue.yaml` is the exception: it never runs in a pull request and writes an issue.
 - A check script runs in the repository it checks. It reads nothing from its own directory, and it
   must also run as text (`bash -c "$script"`), because that is how people run it.
 - A check which becomes stricter can turn the pull requests of every repository red. Run it in all of
@@ -377,6 +407,10 @@ the repository itself, like `revision`, is left out, because the build overrides
 property nobody reads. `release-train.yaml` runs the same check on the POMs of the merged bundle
 before it uploads.
 
+A profile which sets `camunda8.line.preview` to `true` is not read. It builds the line of a Camunda
+minor which is not released yet. That line is never released, and it names the SNAPSHOT of an
+adapter which is never released either.
+
 Before that, `release-versions.sh unpublished` asks Maven Central for the version which is about
 to be released. If it is there, the release stops: a version on Maven Central never changes. If it
 is not there, nobody can use the tag yet, so every release, with or without a train, moves an
@@ -401,7 +435,8 @@ Nothing fails then, and the release ships against the old version.
 released version `x` of an `io.vanillabp*` artifact which the repository does not build, it finds
 the repository which builds it: from the bundle of the train, from a short table in the script, or
 from the `<scm>` block of the POM on Maven Central and its parents. It clones that repository
-without files and counts the commits of its default branch after the tag `x`. A line of the
+without files and counts the commits of its default branch after the tag `x`. Of this repository it
+counts only the commits which change `pom.xml`, because a release of it holds nothing else. A line of the
 Camunda 8 adapter, for example `2.0.1-8.8`, is found under the tag `2.0.1`. The check reads public
 repositories with git over https, so it needs no token and changes nothing.
 

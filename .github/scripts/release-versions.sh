@@ -61,6 +61,10 @@
 #       stale-releases' before the releases are built. The repositories are read with git
 #       over https, which needs no token for a public repository and changes nothing.
 #
+# A profile which sets 'camunda8.line.preview' to true is not read. It is the line of a Camunda
+# minor which is not released yet. That line is never released itself, and it names the SNAPSHOT
+# of an adapter which is never released either.
+#
 # The bundles of a train are the ones 'release-train.sh prepare' downloaded to
 # $RUNNER_TEMP/release-train-work. They are read there and not in ~/.m2/repository, because
 # the local repository may come from the cache of an older run and hold a build which is
@@ -140,10 +144,21 @@ class Pom:
             self.root = ET.parse(path, parser).getroot()
         except ET.ParseError as error:
             fail(f"{path} is no valid XML: {error}")
+        self.leave_out_the_preview_line()
         children = {local(c.tag): c for c in self.root}
         parent = {local(c.tag): text(c) for c in children.get("parent", [])}
         self.group = text(children.get("groupId")) or parent.get("groupId", "")
         self.artifact = text(children.get("artifactId"))
+
+    def leave_out_the_preview_line(self):
+        """A profile which sets 'camunda8.line.preview' to true builds against a pre-release
+        of the next Camunda minor. That line is never released and always names SNAPSHOTs, so
+        nothing in its profile says anything about a release of the other lines."""
+        for profiles in [element for element in self.root if local(element.tag) == "profiles"]:
+            for profile in list(profiles):
+                if any(local(value.tag) == "camunda8.line.preview" and text(value) == "true"
+                       for section in profile if local(section.tag) == "properties" for value in section):
+                    profiles.remove(profile)
 
     def group_of(self, value):
         if value in ("${project.groupId}", "${pom.groupId}", "${groupId}"):
@@ -711,6 +726,12 @@ def released_repository_of(group, artifact, version):
     return None
 
 
+# Repositories which release their pom.xml and nothing else. Their other files, scripts and
+# workflows, are read from main and never from a release. So only a commit which touches the
+# pom.xml makes a release of them older than its main.
+RELEASES_ITS_POM_ONLY = {"vanillabp/maven-release-parent"}
+
+
 def tag_names(version):
     """Tags a release of the version may have. A line of the Camunda 8 adapter is released as
     2.0.1-8.8 under the tag 2.0.1."""
@@ -762,8 +783,9 @@ class Clones:
                 break
         else:
             return None, None, f"it has no tag {version}"
-        count = self.git(clone, "rev-list", "--count", f"refs/tags/{tag}..HEAD")
-        log = self.git(clone, "log", f"--max-count={NEWEST}", "--format=%h %s", f"refs/tags/{tag}..HEAD")
+        released = ["--", "pom.xml"] if repository in RELEASES_ITS_POM_ONLY else []
+        count = self.git(clone, "rev-list", "--count", f"refs/tags/{tag}..HEAD", *released)
+        log = self.git(clone, "log", f"--max-count={NEWEST}", "--format=%h %s", f"refs/tags/{tag}..HEAD", *released)
         if count.returncode != 0 or log.returncode != 0:
             return None, None, f"git cannot compare its tag {tag} with its default branch: {(count.stderr or log.stderr).strip()}"
         return tag, int(count.stdout.strip()), log.stdout.strip().splitlines()

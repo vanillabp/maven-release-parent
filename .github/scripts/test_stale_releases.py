@@ -98,6 +98,23 @@ class StaleReleases(unittest.TestCase):
         os.makedirs(os.path.dirname(bare), exist_ok=True)
         self.git(self.root, "clone", "-q", "--bare", directory, bare)
 
+    def release_parent(self, later):
+        """The repository of the release parent. later: (message, file it changes) after 2.0.0."""
+        repository = "vanillabp/maven-release-parent"
+        self.central[path_of("io.vanillabp", "release-parent", "2.0.0")] = published_pom(
+            "io.vanillabp", "release-parent", "2.0.0", repository)
+        directory = os.path.join(self.root, "work-release-parent")
+        os.makedirs(directory)
+        self.git(directory, "init", "-q", "-b", "main")
+        self.git(directory, "commit", "-q", "--allow-empty", "-m", "Prepare release v2.0.0")
+        self.git(directory, "tag", "-a", "2.0.0", "-m", "Release 2.0.0")
+        for message, name in later:
+            with open(os.path.join(directory, name), "a", encoding="utf-8") as f:
+                f.write(message)
+            self.git(directory, "add", name)
+            self.git(directory, "commit", "-q", "-m", message)
+        self.git(self.root, "clone", "-q", "--bare", directory, os.path.join(self.servers, repository))
+
     def pom(self, properties="", dependencies="", path="pom.xml"):
         full = os.path.join(self.repository, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -291,6 +308,29 @@ class StaleReleases(unittest.TestCase):
             "io.vanillabp", "vanillabp-spring-boot-support", "1.9.0", PLATFORM)
         self.bundle(PLATFORM, ("io.vanillabp", "vanillabp-spring-boot-support", "2.0.1"))
         self.assertIn("it has no tag 1.9.0", self.fails("2.0"))
+
+
+    PARENT_REFERENCE = """    <dependency>
+      <groupId>io.vanillabp</groupId>
+      <artifactId>release-parent</artifactId>
+      <version>2.0.0</version>
+    </dependency>"""
+
+    def test_a_script_of_the_release_parent_makes_no_release_older(self):
+        self.release_parent([("Fix a script", "check.sh")])
+        self.pom("<adapter-platform.version>2.0.1-SNAPSHOT</adapter-platform.version>", self.PARENT_REFERENCE)
+        result = self.check()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertNotIn("release-parent", result.stdout)
+
+    def test_a_change_of_the_pom_of_the_release_parent_is_listed(self):
+        self.release_parent([("Fix a script", "check.sh"), ("Raise a plugin", "pom.xml")])
+        self.pom("<adapter-platform.version>2.0.1-SNAPSHOT</adapter-platform.version>", self.PARENT_REFERENCE)
+        result = self.check()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("its default branch has 1 commit after the tag 2.0.0", result.stdout)
+        self.assertIn("Raise a plugin", result.stdout)
+        self.assertNotIn("Fix a script", result.stdout)
 
 
 if __name__ == "__main__":
