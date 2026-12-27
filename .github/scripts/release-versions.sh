@@ -711,6 +711,12 @@ def released_repository_of(group, artifact, version):
     return None
 
 
+# Repositories which release their pom.xml and nothing else. Their other files, scripts and
+# workflows, are read from main and never from a release. So only a commit which touches the
+# pom.xml makes a release of them older than its main.
+RELEASES_ITS_POM_ONLY = {"vanillabp/maven-release-parent"}
+
+
 def tag_names(version):
     """Tags a release of the version may have. A line of the Camunda 8 adapter is released as
     2.0.1-8.8 under the tag 2.0.1."""
@@ -762,8 +768,9 @@ class Clones:
                 break
         else:
             return None, None, f"it has no tag {version}"
-        count = self.git(clone, "rev-list", "--count", f"refs/tags/{tag}..HEAD")
-        log = self.git(clone, "log", f"--max-count={NEWEST}", "--format=%h %s", f"refs/tags/{tag}..HEAD")
+        released = ["--", "pom.xml"] if repository in RELEASES_ITS_POM_ONLY else []
+        count = self.git(clone, "rev-list", "--count", f"refs/tags/{tag}..HEAD", *released)
+        log = self.git(clone, "log", f"--max-count={NEWEST}", "--format=%h %s", f"refs/tags/{tag}..HEAD", *released)
         if count.returncode != 0 or log.returncode != 0:
             return None, None, f"git cannot compare its tag {tag} with its default branch: {(count.stderr or log.stderr).strip()}"
         return tag, int(count.stdout.strip()), log.stdout.strip().splitlines()

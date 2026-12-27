@@ -1,0 +1,85 @@
+name: Main build issue
+# A red build of main has to reach somebody, just like a red night. The pull request is merged
+# and green, and its author has moved on, so nobody looks at the build which the merge started.
+# This workflow gives such a red build a GitHub issue. Every repository calls it, so the rules
+# live here once. README.md, section "An issue for a red build of main", shows the call.
+#
+# Why the trigger is in every text: it tells the reader what to do. A push build reads the
+# snapshots which are newest at that moment, and the pull request may have been built against
+# older ones. If the push build is red and the night is green, the push brought the break, and
+# the fix is to revert the merge or to fix it forward. If the night is red too, a snapshot from
+# upstream moved under the repository, and the fix is there or upstream.
+#
+# One issue for one break, never a second one:
+#
+# - While an issue of the same workflow is open, the next red push writes a comment on it.
+# - A red push after a red night comments on the issue of that night, as long as the newest red
+#   report in it is less than 24 hours old. A calendar day would split the most common case in
+#   two: a merge in the evening breaks main, and the night after it shows the same break on the
+#   next date. Whether a red night comments on the issue of a push is up to the nightly workflow
+#   of the repository.
+# - A push which is green again writes a comment where the newest report is a red one of the
+#   same workflow. Nothing here closes an issue. vanillabp/ops closes it once the newest run
+#   of the workflow is green which the newest text of the issue links to. That is why every
+#   text here starts with the link to its own run, and has no other link to a run of the
+#   repository before it.
+#
+# The caller is a workflow of its own rather than a step of the build: writing an issue needs
+# 'issues: write', which the build has no use for, and a push which is green again has to be
+# reported by a run which succeeded.
+"on":
+  workflow_call:
+    inputs:
+      night-label:
+        description: >-
+          The label of the issues of a red night in the calling repository. Its texts carry the
+          marker "<label>-state: red".
+        type: string
+        default: nightly-build
+permissions:
+  contents: read
+jobs:
+  issue:
+    # Only a push to main. A re-run of a push run keeps the event 'push', so it reports too.
+    # Inside a called workflow, 'github.event' is the event of the caller.
+    if: >-
+      github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    # It took 8 seconds at the longest in the repositories which had it first. The limit is
+    # there for a GitHub API which stops answering.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # the jobs and the logs of the run which triggered the caller
+      actions: read
+      issues: write
+    steps:
+      # a called workflow brings no files along, so the script is fetched
+      - uses: actions/checkout@v7
+        with:
+          repository: vanillabp/maven-release-parent
+          ref: main
+          path: maven-release-parent
+          sparse-checkout: .github/scripts
+      # the script which reads a job log for an issue lives in the Camunda 8 adapter
+      - uses: actions/checkout@v7
+        with:
+          repository: vanillabp/camunda8-adapter
+          ref: main
+          path: camunda8-adapter
+          sparse-checkout: bin
+      - name: Open, comment on or report green on the issue of a red build of main
+        env:
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          GH_REPO: "${{ github.repository }}"
+          WORKFLOW_NAME: "${{ github.event.workflow_run.name }}"
+          RUN_ID: "${{ github.event.workflow_run.id }}"
+          RUN_URL: "${{ github.event.workflow_run.html_url }}"
+          RUN_CONCLUSION: "${{ github.event.workflow_run.conclusion }}"
+          HEAD_SHA: "${{ github.event.workflow_run.head_sha }}"
+          COMMIT_MESSAGE: "${{ github.event.workflow_run.head_commit.message }}"
+          SERVER_URL: "${{ github.server_url }}"
+          JOB_LOG_EXCERPT: camunda8-adapter/bin/job-log-excerpt.sh
+          NIGHT_LABEL: "${{ inputs.night-label }}"
+        run: maven-release-parent/.github/scripts/main-build-issue.sh
