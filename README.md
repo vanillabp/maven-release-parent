@@ -407,6 +407,10 @@ the repository itself, like `revision`, is left out, because the build overrides
 property nobody reads. `release-train.yaml` runs the same check on the POMs of the merged bundle
 before it uploads.
 
+A profile which sets `camunda8.line.preview` to `true` is not read. It builds the line of a Camunda
+minor which is not released yet. That line is never released, and it names the SNAPSHOT of an
+adapter which is never released either.
+
 Before that, `release-versions.sh unpublished` asks Maven Central for the version which is about
 to be released. If it is there, the release stops: a version on Maven Central never changes. If it
 is not there, nobody can use the tag yet, so every release, with or without a train, moves an

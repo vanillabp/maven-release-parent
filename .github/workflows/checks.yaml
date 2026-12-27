@@ -170,3 +170,5 @@ jobs:
         run: python3 .github/scripts/test_commit_is_green.py
       - name: An older release of a repository whose main has changed is reported
         run: python3 .github/scripts/test_stale_releases.py
+      - name: The profile of a preview line does not hold up a release
+        run: python3 .github/scripts/test_preview_line.py
