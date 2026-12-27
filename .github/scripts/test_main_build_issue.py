@@ -64,9 +64,9 @@ class MainBuildIssue(unittest.TestCase):
     def setUp(self):
         self.issues = []
 
-    def night(self, number, hours, label="nightly-build"):
+    def night(self, number, hours, label="nightly-build", more_labels=()):
         self.issues.append({
-            "number": number, "title": "The night is red", "open": True, "labels": [label],
+            "number": number, "title": "The night is red", "open": True, "labels": [label, *more_labels],
             "texts": [{"body": f"red\n<!-- {label}-state: red -->", "createdAt": hours_ago(hours)}]})
 
     def run_ends(self, conclusion, night_label="nightly-build", workflow="Publish"):
@@ -143,6 +143,12 @@ class MainBuildIssue(unittest.TestCase):
         self.run_ends("failure", night_label="nightly-platform-snapshot")
         self.assertEqual(1, len(self.issues))
         self.assertEqual(2, len(self.issues[0]["texts"]))
+
+    def test_a_red_push_does_not_join_the_issue_of_a_preview_line(self):
+        self.night(3, hours=5, label="release-lines", more_labels=["preview-line"])
+        self.run_ends("failure", night_label="release-lines")
+        self.assertEqual(2, len(self.issues))
+        self.assertEqual(1, len(self.issues[0]["texts"]))
 
 
 if __name__ == "__main__":

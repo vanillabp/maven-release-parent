@@ -47,11 +47,13 @@ texts_of() {
     | jq -c '[{body, createdAt}] + [.comments[] | {body, createdAt}]'
 }
 
-# The open issues of a red main, of the night and of a push alike, lowest first.
+# The open issues of a red main, of the night and of a push alike, lowest first. The issue of a
+# preview line of Camunda 8 is left out. It has the label of the night as well, but the workers
+# of vanillabp/ops skip it, so a red push would get lost in it.
 open_issues() {
   gh issue list --state open --limit 100 --json number,labels \
     | jq -r --arg night "$night_label" '.[]
-             | select([.labels[].name] | index("main-build") or index($night))
+             | select([.labels[].name] | (index("main-build") or index($night)) and (index("preview-line") | not))
              | .number' \
     | sort -n
 }
