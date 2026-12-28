@@ -136,6 +136,10 @@ if gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
     # escape sequences unless told to.
     gh api --allow-escape-sequences "repos/$GH_REPO/actions/jobs/$id/logs" \
       > "$work/job.log" 2>/dev/null || true
+    # The action use-maven tells GitHub to mark the errors of Maven, and in the log such a line
+    # then starts with '##[error][ERROR]'. The excerpt takes '##[error]' for a line of the
+    # runner and drops it, and with it the name of the red test.
+    sed -i -E 's/##\[error\](\[ERROR\])/\1/' "$work/job.log"
     excerpt=$("$JOB_LOG_EXCERPT" "$work/job.log")
     if [ -n "$excerpt" ]; then
       {
