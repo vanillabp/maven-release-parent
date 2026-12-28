@@ -49,6 +49,8 @@ elif args[:2] == ["issue", "close"]:
     next(i for i in data["issues"] if i["number"] == int(args[2]))["open"] = False
 elif args[0] == "api" and args[-1].endswith("/logs"):
     print("[ERROR] the reason")
+    print("2026-12-28T17:11:08.2556675Z ##[error][ERROR]   ATest.aCase:316 expected: <1> but was: <2>")
+    print("2026-12-28T17:11:09.0000000Z ##[error]Process completed with exit code 1.")
 elif args[0] == "api":
     print("7\\tpublish\\thttps://github.com/vanillabp/demo/actions/runs/1/job/7")
 json.dump(data, open(path, "w"))
@@ -74,7 +76,7 @@ class MainBuildIssue(unittest.TestCase):
             home = pathlib.Path(directory)
             (home / "gh").write_text(FAKE_GH)
             (home / "gh").chmod(0o755)
-            (home / "excerpt").write_text("#!/bin/bash\ncat \"$1\"\n")
+            (home / "excerpt").write_text("#!/bin/bash\ngrep -v '##\\[error\\]' \"$1\"\n")
             (home / "excerpt").chmod(0o755)
             github = home / "github.json"
             github.write_text(json.dumps({"issues": self.issues}))
@@ -99,6 +101,12 @@ class MainBuildIssue(unittest.TestCase):
         self.assertIn("actions/runs/1", text)
         self.assertIn("commit message: Merge pull request #5\n", text)
         self.assertIn("[ERROR] the reason", text)
+
+    def test_the_reason_names_a_red_test_which_the_action_use_maven_marked(self):
+        self.run_ends("failure")
+        text = self.issues[0]["texts"][0]["body"]
+        self.assertIn("[ERROR]   ATest.aCase:316 expected: <1> but was: <2>", text)
+        self.assertNotIn("##[error]", text)
 
     def test_the_next_red_push_comments_on_the_open_issue(self):
         self.run_ends("failure")
